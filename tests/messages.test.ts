@@ -1,0 +1,290 @@
+import { describe, expect, it } from "vitest";
+
+import { buildInviteLink } from "@/lib/codes";
+import { WISHLIST_MAX_LENGTH } from "@/lib/constants";
+import { escapeHtml, normalizeWhitespace, normalizeUsername } from "@/lib/format";
+import {
+  ALERTS,
+  buildAssignmentMessage,
+  buildCreateRoomPrompt,
+  buildParticipantsList,
+  buildRoomCard,
+  buildRoomCardKeyboard,
+  buildWelcomeText,
+  BUTTONS,
+} from "@/lib/messages";
+import type { InlineKeyboardMarkup } from "@/lib/telegram";
+import type { Participant, Room } from "@/lib/types";
+
+const ROOM_ID = "3f1c2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+
+function makeRoom(overrides: Partial<Room> = {}): Room {
+  return {
+    id: ROOM_ID,
+    code: "K7M2QX",
+    creator_id: 1,
+    budget: "5,000 - 10,000 դրամ",
+    status: "waiting",
+    created_at: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeParticipant(overrides: Partial<Participant> = {}): Participant {
+  return {
+    id: "participant-1",
+    room_id: ROOM_ID,
+    telegram_id: 1,
+    full_name: "Անի Պետրոսյան",
+    username: "ani_p",
+    wishlist: "Գիրք և տաք շարֆ",
+    target_telegram_id: null,
+    joined_at: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function callbackData(keyboard: InlineKeyboardMarkup | undefined): string[] {
+  return (keyboard?.inline_keyboard ?? [])
+    .flat()
+    .map((button) => button.callback_data ?? button.url ?? "");
+}
+
+describe("format helpers", () => {
+  it("escapes HTML special characters", () => {
+    expect(escapeHtml(`<b>Tom & "Jerry"</b>`)).toBe("&lt;b&gt;Tom &amp; \"Jerry\"&lt;/b&gt;");
+  });
+
+  it("normalizes usernames and whitespace", () => {
+    expect(normalizeUsername("  @Ani_P ")).toBe("Ani_P");
+    expect(normalizeUsername("@@")).toBeNull();
+    expect(normalizeUsername(undefined)).toBeNull();
+    expect(normalizeWhitespace("  5,000\n -\t10,000   դրամ ")).toBe("5,000 - 10,000 դրամ");
+  });
+});
+
+describe("Armenian UI texts", () => {
+  it("uses the required button labels and exact alert", () => {
+    expect(BUTTONS.CREATE_ROOM).toBe("🎅 Ստեղծել նոր խաղ");
+    expect(BUTTONS.EDIT_WISHLIST).toBe("✏️ Փոխել ցանկությունները");
+    expect(BUTTONS.PARTICIPANTS).toBe("👥 Մասնակիցների ցուցակ");
+    expect(BUTTONS.DRAW).toBe("🎲 Բաժանել զույգերին");
+    expect(ALERTS.NOT_ENOUGH_PARTICIPANTS).toBe("Անհրաժեշտ է առնվազն 3 մասնակից");
+  });
+
+  it("welcomes the user by name and escapes HTML in it", () => {
+    const text = buildWelcomeText("Ա<նի");
+    expect(text).toContain("Բարև, Ա&lt;նի։");
+    expect(text).toContain("Secret Santa");
+  });
+
+  it("asks for the budget with the expected Armenian wording", () => {
+    expect(buildCreateRoomPrompt()).toContain(
+      "Նշեք նվերի բյուջեն (օրինակ՝ 5,000 - 10,000 դրամ)։",
+    );
+  });
+
+  it("builds invite links without a double @", () => {
+    expect(buildInviteLink("@SecretSantaBot", "K7M2QX")).toBe(
+      "https://t.me/SecretSantaBot?start=room_K7M2QX",
+    );
+  });
+});
+
+describe("buildAssignmentMessage", () => {
+  it("reveals the recipient, username, budget and wishlist", () => {
+    const text = buildAssignmentMessage({
+      recipient: makeParticipant({ full_name: "Կարեն Հակոբյան", username: "karen_h", wishlist: "Սուրճի բաժակ" }),
+      budget: "5,000 - 10,000 դրամ",
+    });
+
+    expect(text).toContain("<b>Կարեն Հակոբյան</b>");
+    expect(text).toContain("📱 Թեգը՝ @karen_h");
+    expect(text).toContain("💰 Բյուջե՝ 5,000 - 10,000 դրամ");
+    expect(text).toContain("📝 Նվերի ցանկություն՝\nՍուրճի բաժակ");
+    expect(text).toContain("գաղտնիք");
+  });
+
+  it("omits the tag line when the recipient has no username and handles an empty wishlist", () => {
+    const text = buildAssignmentMessage({
+      recipient: makeParticipant({ username: null, wishlist: null }),
+      budget: null,
+    });
+
+    expect(text).not.toContain("📱");
+    expect(text).toContain("Ցանկություն չի նշել");
+    expect(text).toContain("💰 Բյուջե՝ նշված չէ");
+  });
+
+  it("escapes names, usernames, budgets and wishlists", () => {
+    const text = buildAssignmentMessage({
+      recipient: makeParticipant({
+        full_name: "A<B & C",
+        username: "user_<x>",
+        wishlist: "<b>not bold</b> & <script>alert(1)</script>",
+      }),
+      budget: "<i>5,000</i>",
+    });
+
+    expect(text).toContain("<b>A&lt;B &amp; C</b>");
+    expect(text).toContain("@user_&lt;x&gt;");
+    expect(text).toContain("&lt;b&gt;not bold&lt;/b&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(text).toContain("&lt;i&gt;5,000&lt;/i&gt;");
+    expect(text).not.toContain("<script>");
+  });
+
+  it("stays below Telegram's message limit with the longest allowed wishlist", () => {
+    const text = buildAssignmentMessage({
+      recipient: makeParticipant({ wishlist: "ա".repeat(WISHLIST_MAX_LENGTH) }),
+      budget: "բ".repeat(120),
+    });
+    expect(text.length).toBeLessThan(4096);
+  });
+});
+
+describe("buildRoomCard", () => {
+  it("shows the invite link, wishlist and creator buttons for the creator", () => {
+    const room = makeRoom();
+    const card = buildRoomCard({
+      room,
+      participant: makeParticipant(),
+      botUsername: "SecretSantaBot",
+      participantCount: 2,
+      mode: "saved",
+    });
+
+    expect(card.text).toContain("✅ Ձեր ցանկությունը պահպանված է։");
+    expect(card.text).toContain("<code>K7M2QX</code>");
+    expect(card.text).toContain("💰 Բյուջե՝ 5,000 - 10,000 դրամ");
+    expect(card.text).toContain("👥 Միացած մասնակիցներ՝ 2");
+    expect(card.text).toContain("Գիրք և տաք շարֆ");
+    expect(card.text).toContain("https://t.me/SecretSantaBot?start=room_K7M2QX");
+
+    const rows = card.keyboard.inline_keyboard;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.map((button) => button.text)).toEqual([BUTTONS.EDIT_WISHLIST, BUTTONS.PARTICIPANTS]);
+    expect(rows[0]?.[0]?.callback_data).toBe(`edit_wishlist_${ROOM_ID}`);
+    expect(rows[0]?.[1]?.callback_data).toBe(`participants_${ROOM_ID}`);
+    expect(rows[1]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
+  });
+
+  it("hides the draw button from non-creators", () => {
+    const keyboard = buildRoomCardKeyboard(makeRoom(), 999);
+    expect(callbackData(keyboard)).toEqual([
+      `edit_wishlist_${ROOM_ID}`,
+      `participants_${ROOM_ID}`,
+    ]);
+  });
+
+  it("uses the right header per mode and escapes the wishlist", () => {
+    const base = {
+      room: makeRoom(),
+      participant: makeParticipant({ wishlist: "<b>խաղալիք</b>" }),
+      botUsername: "SecretSantaBot",
+      participantCount: 1,
+    };
+
+    const updated = buildRoomCard({ ...base, mode: "updated" });
+    expect(updated.text).toContain("✅ Ձեր նոր ցանկությունը պահպանված է։");
+    expect(updated.text).toContain("&lt;b&gt;խաղալիք&lt;/b&gt;");
+    expect(updated.text).not.toContain("<b>խաղալիք</b>");
+
+    const view = buildRoomCard({ ...base, mode: "view" });
+    expect(view.text).toContain("🎄 Ձեր խաղի քարտը");
+    expect(view.text).not.toContain("պահպանված է");
+  });
+
+  it("switches to a matched layout without invite link, edit or draw buttons", () => {
+    const card = buildRoomCard({
+      room: makeRoom({ status: "matched" }),
+      participant: makeParticipant({ telegram_id: 1 }),
+      botUsername: "SecretSantaBot",
+      participantCount: 3,
+      mode: "view",
+    });
+
+    expect(card.text).toContain("🎲 Այս խաղի զույգերը բաշխված են։");
+    expect(card.text).toContain("👥 Մասնակիցներ՝ 3");
+    expect(card.text).not.toContain("https://t.me/");
+    expect(callbackData(card.keyboard)).toEqual([`participants_${ROOM_ID}`]);
+  });
+});
+
+describe("buildParticipantsList", () => {
+  it("lists names, marks the requester, shows usernames and statuses", () => {
+    const room = makeRoom();
+    const participants = [
+      makeParticipant({ telegram_id: 1, full_name: "Անի Պետրոսյան", username: "ani_p", wishlist: "Գիրք" }),
+      makeParticipant({ telegram_id: 2, full_name: "Կարեն Հակոբյան", username: "karen_h", wishlist: "Շարֆ" }),
+      makeParticipant({ telegram_id: 3, full_name: "Մարիամ Սարգսյան", username: null, wishlist: null }),
+    ];
+
+    const { text, keyboard } = buildParticipantsList({ room, participants, requesterId: 2 });
+
+    expect(text).toContain("👥 Խաղի մասնակիցները (3)");
+    expect(text).toContain("1. Անի Պետրոսյան (@ani_p) ✅");
+    expect(text).toContain("2. Կարեն Հակոբյան (Դուք) ✅");
+    expect(text).toContain("3. Մարիամ Սարգսյան ⏳");
+    expect(text).toContain("✅ — ցանկությունը նշված է");
+    expect(text).toContain("⏳ — ցանկությունը դեռ նշված չէ");
+    expect(keyboard.inline_keyboard).toEqual([
+      [{ text: BUTTONS.BACK, callback_data: `back_${ROOM_ID}` }],
+    ]);
+  });
+
+  it("hides the status legend once the room is matched", () => {
+    const { text } = buildParticipantsList({
+      room: makeRoom({ status: "matched" }),
+      participants: [makeParticipant()],
+      requesterId: 1,
+    });
+    expect(text).not.toContain("✅ —");
+  });
+
+  it("truncates very long lists", () => {
+    const participants = Array.from({ length: 45 }, (_, index) =>
+      makeParticipant({
+        id: `p-${index}`,
+        telegram_id: 1000 + index,
+        full_name: `Մասնակից ${index + 1}`,
+        username: null,
+        wishlist: "նվեր",
+      }),
+    );
+
+    const { text } = buildParticipantsList({
+      room: makeRoom(),
+      participants,
+      requesterId: 1000,
+    });
+
+    expect(text).toContain("👥 Խաղի մասնակիցները (45)");
+    expect(text).toContain("40. Մասնակից 40");
+    expect(text).not.toContain("41. Մասնակից 41");
+    expect(text).toContain("… և ևս 5 մասնակից։");
+    expect(text.length).toBeLessThan(4096);
+  });
+
+  it("stays below Telegram's 4096-character limit even with very long names", () => {
+    const participants = Array.from({ length: 40 }, (_, index) =>
+      makeParticipant({
+        id: `p-${index}`,
+        telegram_id: 2000 + index,
+        full_name: `${"Ա".repeat(60)} <${index}> & ${"Բ".repeat(60)}`,
+        username: `user_${"x".repeat(28)}_${index}`,
+        wishlist: "նվեր",
+      }),
+    );
+
+    const { text } = buildParticipantsList({
+      room: makeRoom(),
+      participants,
+      requesterId: 2000,
+    });
+
+    expect(text.length).toBeLessThan(4096);
+    expect(text).toContain("👥 Խաղի մասնակիցները (40)");
+    expect(text).toContain("… և ևս");
+    expect(text).not.toContain("<0>");
+  });
+});

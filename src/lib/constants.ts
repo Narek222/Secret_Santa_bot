@@ -1,0 +1,49 @@
+/**
+ * Shared limits and constants.
+ */
+
+/** Length of a room invite code (e.g. "K7M2QX"). */
+export const ROOM_CODE_LENGTH = 6;
+
+/** How many times room creation retries when a generated code already exists. */
+export const ROOM_CODE_MAX_ATTEMPTS = 10;
+
+/** Maximum length of the budget text a creator can enter. */
+export const BUDGET_MAX_LENGTH = 120;
+
+/** Maximum length of a participant's wishlist. */
+export const WISHLIST_MAX_LENGTH = 1000;
+
+/** Maximum length of the user text forwarded in an anonymous message. */
+export const ANON_MESSAGE_MAX_LENGTH = 3500;
+
+/** Minimum number of participants required to draw pairs. */
+export const MIN_PARTICIPANTS_TO_DRAW = 3;
+
+/** Maximum number of participants rendered in the participants list message. */
+export const PARTICIPANTS_LIST_LIMIT = 40;
+
+/** How many Telegram messages are sent in parallel during a draw. */
+export const MESSAGE_SEND_CONCURRENCY = 5;
+
+/** Callback data prefixes (must stay short: Telegram allows up to 64 bytes). */
+export const CALLBACK = {
+  CREATE_ROOM: "create_room",
+  MY_GAMES: "my_games",
+  MY_GAME_PREFIX: "mygame_",
+  DRAW_PREFIX: "draw_",
+  EDIT_WISHLIST_PREFIX: "edit_wishlist_",
+  PARTICIPANTS_PREFIX: "participants_",
+  BACK_PREFIX: "back_",
+  MANAGE_USERS_PREFIX: "manage_users_",
+  REMOVE_PARTICIPANT_PREFIX: "rmuser_",
+  ANON_TO_RECIPIENT_PREFIX: "anon_to_recipient_",
+  ANON_TO_SANTA_PREFIX: "anon_to_santa_",
+  CANCEL_ANON: "cancel_anon",
+} as const;
+
+/** Deep-link payload prefix used in https://t.me/<bot>?start=room_<CODE>. */
+export const ROOM_DEEPLINK_PREFIX = "room_";
+
+/** Telegram display limits. */
+export const TELEGRAM_MESSAGE_LIMIT = 4096;

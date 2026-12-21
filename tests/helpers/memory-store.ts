@@ -1,0 +1,230 @@
+import { randomUUID } from "node:crypto";
+
+import {
+  DuplicateRoomCodeError,
+  type AssignmentUpdate,
+  type BotStore,
+  type CreateRoomInput,
+  type NewParticipantInput,
+} from "@/lib/store";
+import type { Participant, Room, RoomStatus, UserState, UserStateName } from "@/lib/types";
+
+function participantKey(roomId: string, telegramId: number): string {
+  return `${roomId}:${telegramId}`;
+}
+
+/**
+ * In-memory implementation of BotStore used by the bot flow tests.
+ * It mirrors the behavior of the Supabase schema (unique code, unique
+ * participant per room, cascade deletes, atomic draw claim).
+ */
+export class InMemoryBotStore implements BotStore {
+  private readonly rooms = new Map<string, Room>();
+  private readonly participants = new Map<string, Participant>();
+  private readonly states = new Map<number, UserState>();
+
+  // ---- failure injection hooks for tests -----------------------------------
+  /** Number of upcoming createRoom calls that should fail. */
+  failCreateRoomTimes = 0;
+  /** Error thrown by the injected createRoom failures. */
+  failCreateRoomWith: Error = new DuplicateRoomCodeError("DUPLICATE");
+  /** When set, saveAssignments rejects with this error. */
+  failSaveAssignmentsWith: Error | null = null;
+
+  // ---- helpers for assertions ----------------------------------------------
+  allRooms(): Room[] {
+    return [...this.rooms.values()];
+  }
+
+  allParticipants(): Participant[] {
+    return [...this.participants.values()];
+  }
+
+  allStates(): UserState[] {
+    return [...this.states.values()];
+  }
+
+  // ---- rooms ---------------------------------------------------------------
+  async createRoom({ code, creatorId }: CreateRoomInput): Promise<Room> {
+    if (this.failCreateRoomTimes > 0) {
+      this.failCreateRoomTimes -= 1;
+      throw this.failCreateRoomWith;
+    }
+    if ([...this.rooms.values()].some((room) => room.code === code)) {
+      throw new DuplicateRoomCodeError(code);
+    }
+    const room: Room = {
+      id: randomUUID(),
+      code,
+      creator_id: creatorId,
+      budget: null,
+      status: "waiting",
+      created_at: new Date().toISOString(),
+    };
+    this.rooms.set(room.id, room);
+    return { ...room };
+  }
+
+  async getRoomById(roomId: string): Promise<Room | null> {
+    const room = this.rooms.get(roomId);
+    return room ? { ...room } : null;
+  }
+
+  async getRoomByCode(code: string): Promise<Room | null> {
+    const room = [...this.rooms.values()].find((candidate) => candidate.code === code);
+    return room ? { ...room } : null;
+  }
+
+  async listUserRooms(telegramId: number): Promise<Room[]> {
+    return [...this.rooms.values()]
+      .filter(
+        (room) =>
+          room.creator_id === telegramId || this.participants.has(participantKey(room.id, telegramId)),
+      )
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((room) => ({ ...room }));
+  }
+
+  async updateRoom(roomId: string, patch: { budget?: string; status?: RoomStatus }): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return;
+    }
+    this.rooms.set(roomId, {
+      ...room,
+      ...(patch.budget !== undefined ? { budget: patch.budget } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+    });
+  }
+
+  async deleteRoom(roomId: string): Promise<void> {
+    this.rooms.delete(roomId);
+    for (const [key, participant] of this.participants) {
+      if (participant.room_id === roomId) {
+        this.participants.delete(key);
+      }
+    }
+    for (const [telegramId, state] of this.states) {
+      if (state.active_room_id === roomId) {
+        // Mirrors ON DELETE SET NULL of user_states.active_room_id.
+        this.states.set(telegramId, { ...state, active_room_id: null, target_user_id: null });
+      }
+    }
+  }
+
+  async claimRoomForDraw(roomId: string): Promise<boolean> {
+    const room = this.rooms.get(roomId);
+    if (!room || room.status !== "waiting") {
+      return false;
+    }
+    this.rooms.set(roomId, { ...room, status: "matched" });
+    return true;
+  }
+
+  async releaseRoomDrawClaim(roomId: string): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (room && room.status === "matched") {
+      this.rooms.set(roomId, { ...room, status: "waiting" });
+    }
+  }
+
+  // ---- participants --------------------------------------------------------
+  async addParticipant({ roomId, telegramId, fullName, username }: NewParticipantInput): Promise<void> {
+    const key = participantKey(roomId, telegramId);
+    if (this.participants.has(key)) {
+      return;
+    }
+    this.participants.set(key, {
+      id: randomUUID(),
+      room_id: roomId,
+      telegram_id: telegramId,
+      full_name: fullName,
+      username,
+      wishlist: null,
+      target_telegram_id: null,
+      joined_at: new Date().toISOString(),
+    });
+  }
+
+  async getParticipant(roomId: string, telegramId: number): Promise<Participant | null> {
+    const participant = this.participants.get(participantKey(roomId, telegramId));
+    return participant ? { ...participant } : null;
+  }
+
+  async listParticipants(roomId: string): Promise<Participant[]> {
+    return [...this.participants.values()]
+      .filter((participant) => participant.room_id === roomId)
+      .sort((a, b) => a.joined_at.localeCompare(b.joined_at))
+      .map((participant) => ({ ...participant }));
+  }
+
+  async countParticipants(roomId: string): Promise<number> {
+    return [...this.participants.values()].filter((participant) => participant.room_id === roomId).length;
+  }
+
+  async removeParticipant(roomId: string, telegramId: number): Promise<void> {
+    this.participants.delete(participantKey(roomId, telegramId));
+  }
+
+  async updateWishlist(roomId: string, telegramId: number, wishlist: string): Promise<void> {
+    const key = participantKey(roomId, telegramId);
+    const participant = this.participants.get(key);
+    if (participant) {
+      this.participants.set(key, { ...participant, wishlist });
+    }
+  }
+
+  async saveAssignments(roomId: string, assignments: readonly AssignmentUpdate[]): Promise<void> {
+    if (this.failSaveAssignmentsWith) {
+      throw this.failSaveAssignmentsWith;
+    }
+    for (const assignment of assignments) {
+      const key = participantKey(roomId, assignment.telegramId);
+      const participant = this.participants.get(key);
+      if (participant) {
+        this.participants.set(key, { ...participant, target_telegram_id: assignment.targetTelegramId });
+      }
+    }
+  }
+
+  async clearAssignments(roomId: string): Promise<void> {
+    for (const [key, participant] of this.participants) {
+      if (participant.room_id === roomId) {
+        this.participants.set(key, { ...participant, target_telegram_id: null });
+      }
+    }
+  }
+
+  // ---- conversation state --------------------------------------------------
+  async getUserState(telegramId: number): Promise<UserState | null> {
+    const state = this.states.get(telegramId);
+    return state ? { ...state } : null;
+  }
+
+  async setUserState(
+    telegramId: number,
+    state: UserStateName | null,
+    activeRoomId: string | null,
+    targetUserId: number | null = null,
+  ): Promise<void> {
+    if (state === null) {
+      this.states.delete(telegramId);
+      return;
+    }
+    this.states.set(telegramId, {
+      telegram_id: telegramId,
+      state,
+      active_room_id: activeRoomId,
+      target_user_id: targetUserId,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  async clearUserStatesForRoom(roomId: string): Promise<void> {
+    for (const [telegramId, state] of this.states) {
+      if (state.active_room_id === roomId) {
+        this.states.delete(telegramId);
+      }
+    }
+  }
+}

@@ -1,0 +1,1348 @@
+/**
+ * Secret Santa bot logic.
+ *
+ * All conversation flows live here. The class depends only on the BotStore and
+ * Messenger interfaces, which keeps the logic independent from Supabase and
+ * the Telegram HTTP API and makes it fully testable.
+ */
+
+import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from "./codes";
+import {
+  BUDGET_MAX_LENGTH,
+  MESSAGE_SEND_CONCURRENCY,
+  MIN_PARTICIPANTS_TO_DRAW,
+  ROOM_CODE_MAX_ATTEMPTS,
+  ROOM_DEEPLINK_PREFIX,
+  WISHLIST_MAX_LENGTH,
+} from "./constants";
+import { buildAssignments, isValidDerangement } from "./derangement";
+import { buildFullName, normalizeUsername, normalizeWhitespace } from "./format";
+import { logger } from "./logger";
+import {
+  ALERTS,
+  ANON_CONTEXT_LOST_TEXT,
+  ANON_DELIVERY_FAILED_TEXT,
+  ANON_EMPTY_TEXT,
+  ANON_SENT_TO_RECIPIENT_TEXT,
+  ANON_SENT_TO_SANTA_TEXT,
+  ANON_TO_RECIPIENT_PROMPT,
+  ANON_TO_SANTA_PROMPT,
+  BUDGET_EMPTY_TEXT,
+  buildAssignmentMessage,
+  buildBudgetTooLongText,
+  buildCancelAnonKeyboard,
+  buildCreateRoomKeyboard,
+  buildCreateRoomPrompt,
+  buildDrawPartialMessage,
+  buildDrawSuccessMessage,
+  buildEditWishlistPrompt,
+  buildFallbackText,
+  buildGameAlreadyStartedText,
+  buildJoinGameKeyboard,
+  buildJoinRoomPrompt,
+  buildManageUsersPrompt,
+  buildMatchedRoomDashboard,
+  buildMatchedRoomUnavailableText,
+  buildMyGamesList,
+  buildOpenBotKeyboard,
+  buildParticipantRemovedText,
+  buildParticipantsList,
+  buildRecipientToSantaMessage,
+  buildReplyToSantaKeyboard,
+  buildResumeBudgetPrompt,
+  buildRoomCard,
+  buildRoomNotFoundText,
+  buildSantaToRecipientMessage,
+  buildWaitingRoomDashboard,
+  buildWelcomeText,
+  buildWishlistPromptAfterBudget,
+  buildWishlistTooLongText,
+  buildWriteAgainKeyboard,
+  CANCEL_ANON_TEXT,
+  CANCEL_BUDGET_TEXT,
+  CANCEL_NOTHING_TEXT,
+  CANCEL_WISHLIST_TEXT,
+  DRAW_FAILED_ROLLBACK_TEXT,
+  GAME_NOT_READY_TEXT,
+  GENERIC_ERROR_TEXT,
+  GROUP_JOIN_HINT_TEXT,
+  GROUP_START_HINT_TEXT,
+  HELP_TEXT,
+  NON_TEXT_MESSAGE_TEXT,
+  ROOM_CONTEXT_LOST_TEXT,
+  UNKNOWN_COMMAND_TEXT,
+  WISHLIST_EMPTY_TEXT,
+  WISHLIST_GAME_STARTED_TEXT,
+  WISHLIST_NOT_PARTICIPANT_TEXT,
+  WISHLIST_ROOM_MISSING_TEXT,
+  type RoomCardMode,
+} from "./messages";
+import {
+  parseCallbackData,
+  parseCommand,
+  parseStartPayload,
+  runWithConcurrency,
+} from "./parsing";
+import { DuplicateRoomCodeError, type BotStore } from "./store";
+import type {
+  InlineKeyboardMarkup,
+  Messenger,
+  TelegramCallbackQuery,
+  TelegramMessage,
+  TelegramUpdate,
+  TelegramUser,
+} from "./telegram";
+import type { Participant, Room, UserState } from "./types";
+
+export interface BotDependencies {
+  store: BotStore;
+  messenger: Messenger;
+  /** Bot username without "@". Used to build invite links. */
+  botUsername: string;
+}
+
+interface PlannedAssignment {
+  giver: Participant;
+  receiver: Participant;
+}
+
+function hasText(value: string | null | undefined): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export class SecretSantaBot {
+  private readonly store: BotStore;
+  private readonly messenger: Messenger;
+  private readonly botUsername: string;
+
+  constructor(deps: BotDependencies) {
+    this.store = deps.store;
+    this.messenger = deps.messenger;
+    this.botUsername = deps.botUsername.replace(/^@+/, "");
+  }
+
+  // -------------------------------------------------------------------------
+  // Entry point
+  // -------------------------------------------------------------------------
+
+  /**
+   * Processes a single Telegram update.
+   * Never throws: errors are logged and reported to the user when possible so
+   * the webhook can always answer Telegram with HTTP 200.
+   */
+  async handleUpdate(update: TelegramUpdate): Promise<void> {
+    try {
+      if (update.callback_query) {
+        await this.handleCallbackQuery(update.callback_query);
+        return;
+      }
+      if (update.message) {
+        await this.handleMessage(update.message);
+      }
+    } catch (error) {
+      logger.error("Failed to process Telegram update", error, { updateId: update.update_id });
+      await this.notifyUnexpectedError(update);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Messages (private chats + group hints)
+  // -------------------------------------------------------------------------
+
+  private async handleMessage(message: TelegramMessage): Promise<void> {
+    const from = message.from;
+    if (!from || from.is_bot) {
+      return;
+    }
+
+    const chat = message.chat;
+    const chatId = chat.id;
+    const text = message.text;
+
+    // Groups: only react to /start, and only to point users to the private chat.
+    // Everything else is ignored so private data never leaks into group chats.
+    if (chat.type !== "private") {
+      if (!text) {
+        return;
+      }
+      const groupCommand = parseCommand(text);
+      if (groupCommand?.command === "start" && this.isAddressedToMe(groupCommand.mention)) {
+        await this.handleGroupStart(chatId, groupCommand.args);
+      }
+      return;
+    }
+
+    if (!text) {
+      await this.messenger.sendMessage(chatId, NON_TEXT_MESSAGE_TEXT);
+      return;
+    }
+
+    const command = parseCommand(text);
+    if (command) {
+      if (!this.isAddressedToMe(command.mention)) {
+        return; // Command addressed to another bot.
+      }
+      switch (command.command) {
+        case "start":
+          await this.handleStart(from, chatId, command.args);
+          return;
+        case "mygames":
+          await this.handleMyGames(from, chatId);
+          return;
+        case "help":
+          await this.messenger.sendMessage(chatId, HELP_TEXT);
+          return;
+        case "cancel":
+          await this.handleCancel(from, chatId);
+          return;
+        default:
+          await this.messenger.sendMessage(chatId, UNKNOWN_COMMAND_TEXT);
+          return;
+      }
+    }
+
+    await this.handlePlainText(from, chatId, text);
+  }
+
+  private isAddressedToMe(mention: string | null): boolean {
+    return !mention || mention.toLowerCase() === this.botUsername.toLowerCase();
+  }
+
+  private async handleGroupStart(chatId: number, args: string): Promise<void> {
+    const rawPayload = args.trim();
+    const isRoomPayload = /^room_[A-Za-z0-9_-]+$/.test(rawPayload);
+
+    if (isRoomPayload) {
+      const code = normalizeRoomCode(rawPayload.slice(ROOM_DEEPLINK_PREFIX.length));
+      await this.messenger.sendMessage(
+        chatId,
+        GROUP_JOIN_HINT_TEXT,
+        buildJoinGameKeyboard(this.botUsername, code),
+      );
+      return;
+    }
+
+    await this.messenger.sendMessage(
+      chatId,
+      GROUP_START_HINT_TEXT,
+      buildOpenBotKeyboard(this.botUsername),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // /start and deep-link join
+  // -------------------------------------------------------------------------
+
+  private async handleStart(user: TelegramUser, chatId: number, args: string): Promise<void> {
+    const payload = parseStartPayload(args);
+
+    if (payload.kind === "room") {
+      await this.handleJoinByCode(user, chatId, payload.code);
+      return;
+    }
+
+    // Plain /start and unknown payloads both show the welcome screen.
+    await this.messenger.sendMessage(
+      chatId,
+      buildWelcomeText(user.first_name),
+      buildCreateRoomKeyboard(),
+    );
+  }
+
+  private async handleJoinByCode(user: TelegramUser, chatId: number, rawCode: string): Promise<void> {
+    const code = normalizeRoomCode(rawCode);
+    const room = isValidRoomCode(code) ? await this.store.getRoomByCode(code) : null;
+
+    if (!room) {
+      await this.messenger.sendMessage(
+        chatId,
+        buildRoomNotFoundText(),
+        buildCreateRoomKeyboard(),
+      );
+      return;
+    }
+
+    if (room.status !== "waiting") {
+      await this.messenger.sendMessage(
+        chatId,
+        buildGameAlreadyStartedText(),
+        buildCreateRoomKeyboard(),
+      );
+      return;
+    }
+
+    if (!hasText(room.budget)) {
+      // The creator opened their own invite link before entering the budget.
+      if (room.creator_id === user.id) {
+        await this.store.setUserState(user.id, "AWAITING_BUDGET", room.id);
+        await this.messenger.sendMessage(chatId, buildResumeBudgetPrompt());
+        return;
+      }
+      // Nobody else can receive the invite link this early, but stay defensive.
+      await this.messenger.sendMessage(chatId, GAME_NOT_READY_TEXT);
+      return;
+    }
+
+    const existingParticipant = await this.store.getParticipant(room.id, user.id);
+    await this.abandonDraftRoom(user.id, room.id);
+
+    if (existingParticipant && hasText(existingParticipant.wishlist)) {
+      // Already fully joined: show the room card again instead of asking again.
+      await this.store.setUserState(user.id, null, null);
+      const participantCount = await this.store.countParticipants(room.id);
+      const card = this.buildCardContent(room, existingParticipant, participantCount, "view");
+      await this.messenger.sendMessage(chatId, card.text, card.keyboard);
+      return;
+    }
+
+    // New participant (or someone who joined earlier but has not sent a wishlist yet).
+    await this.store.addParticipant({
+      roomId: room.id,
+      telegramId: user.id,
+      fullName: buildFullName(user),
+      username: normalizeUsername(user.username),
+    });
+    await this.store.setUserState(user.id, "AWAITING_WISHLIST", room.id);
+    await this.messenger.sendMessage(
+      chatId,
+      buildJoinRoomPrompt(room.budget, Boolean(existingParticipant)),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Room creation
+  // -------------------------------------------------------------------------
+
+  private async handleCreateRoom(user: TelegramUser, chatId: number): Promise<void> {
+    // Pressing "create" again while a draft awaits its budget (e.g. a double
+    // tap or an old message button) resumes that draft instead of creating
+    // duplicates.
+    const currentState = await this.store.getUserState(user.id);
+    if (currentState?.state === "AWAITING_BUDGET" && currentState.active_room_id) {
+      const draft = await this.store.getRoomById(currentState.active_room_id);
+      if (
+        draft &&
+        draft.creator_id === user.id &&
+        draft.status === "waiting" &&
+        !hasText(draft.budget)
+      ) {
+        await this.messenger.sendMessage(chatId, buildResumeBudgetPrompt());
+        return;
+      }
+    }
+
+    const room = await this.insertRoomWithUniqueCode(user.id);
+
+    try {
+      await this.store.addParticipant({
+        roomId: room.id,
+        telegramId: user.id,
+        fullName: buildFullName(user),
+        username: normalizeUsername(user.username),
+      });
+      await this.store.setUserState(user.id, "AWAITING_BUDGET", room.id);
+    } catch (error) {
+      // Roll back the half-created room so no orphan draft stays behind.
+      try {
+        await this.store.deleteRoom(room.id);
+      } catch (cleanupError) {
+        logger.error("Failed to roll back room after creation error", cleanupError, {
+          roomId: room.id,
+        });
+      }
+      throw error;
+    }
+
+    await this.messenger.sendMessage(chatId, buildCreateRoomPrompt());
+  }
+
+  /** Inserts a room, retrying with a new random code on unique-code collisions. */
+  private async insertRoomWithUniqueCode(creatorId: number): Promise<Room> {
+    for (let attempt = 1; attempt <= ROOM_CODE_MAX_ATTEMPTS; attempt += 1) {
+      const code = generateRoomCode();
+      try {
+        return await this.store.createRoom({ code, creatorId });
+      } catch (error) {
+        if (error instanceof DuplicateRoomCodeError) {
+          logger.warn("Room code collision, generating another code", { attempt });
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`Could not generate a unique room code after ${ROOM_CODE_MAX_ATTEMPTS} attempts.`);
+  }
+
+  /**
+   * Deletes the caller's unfinished draft room (waiting, no budget, created by
+   * the caller) when they move on to another room. Best effort: failures are
+   * logged and never block the main flow.
+   */
+  private async abandonDraftRoom(userId: number, keepRoomId: string): Promise<void> {
+    const state = await this.store.getUserState(userId);
+    if (
+      !state ||
+      state.state !== "AWAITING_BUDGET" ||
+      !state.active_room_id ||
+      state.active_room_id === keepRoomId
+    ) {
+      return;
+    }
+
+    const draft = await this.store.getRoomById(state.active_room_id);
+    if (
+      draft &&
+      draft.creator_id === userId &&
+      draft.status === "waiting" &&
+      !hasText(draft.budget)
+    ) {
+      try {
+        await this.store.deleteRoom(draft.id);
+      } catch (error) {
+        logger.warn("Failed to delete abandoned draft room", {
+          roomId: draft.id,
+          reason: errorMessage(error),
+        });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Plain text inputs (budget + wishlist)
+  // -------------------------------------------------------------------------
+
+  private async handlePlainText(user: TelegramUser, chatId: number, text: string): Promise<void> {
+    const state = await this.store.getUserState(user.id);
+
+    if (!state?.state) {
+      await this.messenger.sendMessage(chatId, buildFallbackText(), buildCreateRoomKeyboard());
+      return;
+    }
+
+    switch (state.state) {
+      case "AWAITING_BUDGET":
+        await this.handleBudgetInput(user, chatId, state, text);
+        return;
+      case "AWAITING_WISHLIST":
+        await this.handleWishlistInput(user, chatId, state, text);
+        return;
+      case "AWAITING_ANON_MSG_TO_RECIPIENT":
+        await this.handleAnonToRecipientInput(user, chatId, state, text);
+        return;
+      case "AWAITING_ANON_MSG_TO_SANTA":
+        await this.handleAnonToSantaInput(user, chatId, state, text);
+        return;
+      default:
+        // Unknown/legacy state: clear it and fall back to the hint.
+        await this.store.setUserState(user.id, null, null);
+        await this.messenger.sendMessage(chatId, buildFallbackText(), buildCreateRoomKeyboard());
+    }
+  }
+
+  private async handleBudgetInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+
+    if (!room || room.creator_id !== user.id) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, ROOM_CONTEXT_LOST_TEXT);
+      return;
+    }
+
+    if (room.status !== "waiting") {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, buildGameAlreadyStartedText());
+      return;
+    }
+
+    const budget = normalizeWhitespace(text);
+    if (!budget) {
+      await this.messenger.sendMessage(chatId, BUDGET_EMPTY_TEXT);
+      return;
+    }
+    if (budget.length > BUDGET_MAX_LENGTH) {
+      await this.messenger.sendMessage(chatId, buildBudgetTooLongText());
+      return;
+    }
+
+    await this.store.updateRoom(room.id, { budget });
+    await this.store.setUserState(user.id, "AWAITING_WISHLIST", room.id);
+    await this.messenger.sendMessage(chatId, buildWishlistPromptAfterBudget(budget));
+  }
+
+  private async handleWishlistInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+
+    if (!room) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, WISHLIST_ROOM_MISSING_TEXT);
+      return;
+    }
+
+    if (room.status !== "waiting") {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, WISHLIST_GAME_STARTED_TEXT);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, user.id);
+    if (!participant) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, WISHLIST_NOT_PARTICIPANT_TEXT);
+      return;
+    }
+
+    const wishlist = text.trim();
+    if (!wishlist) {
+      await this.messenger.sendMessage(chatId, WISHLIST_EMPTY_TEXT);
+      return;
+    }
+    if (wishlist.length > WISHLIST_MAX_LENGTH) {
+      await this.messenger.sendMessage(chatId, buildWishlistTooLongText());
+      return;
+    }
+
+    const isEdit = hasText(participant.wishlist);
+
+    await this.store.updateWishlist(room.id, user.id, wishlist);
+    await this.store.setUserState(user.id, null, null);
+
+    const updatedParticipant: Participant = { ...participant, wishlist };
+    const participantCount = await this.store.countParticipants(room.id);
+    const card = this.buildCardContent(
+      room,
+      updatedParticipant,
+      participantCount,
+      isEdit ? "updated" : "saved",
+    );
+    await this.messenger.sendMessage(chatId, card.text, card.keyboard);
+  }
+
+  private buildCardContent(
+    room: Room,
+    participant: Participant,
+    participantCount: number,
+    mode: RoomCardMode,
+  ): { text: string; keyboard: InlineKeyboardMarkup } {
+    return buildRoomCard({
+      room,
+      participant,
+      botUsername: this.botUsername,
+      participantCount,
+      mode,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // /cancel
+  // -------------------------------------------------------------------------
+
+  private async handleCancel(user: TelegramUser, chatId: number): Promise<void> {
+    const state = await this.store.getUserState(user.id);
+
+    if (!state?.state) {
+      await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+      return;
+    }
+
+    if (state.state === "AWAITING_BUDGET") {
+      if (state.active_room_id) {
+        const draft = await this.store.getRoomById(state.active_room_id);
+        if (
+          draft &&
+          draft.creator_id === user.id &&
+          draft.status === "waiting" &&
+          !hasText(draft.budget)
+        ) {
+          try {
+            await this.store.deleteRoom(draft.id);
+          } catch (error) {
+            logger.warn("Failed to delete cancelled draft room", {
+              roomId: draft.id,
+              reason: errorMessage(error),
+            });
+          }
+        }
+      }
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, CANCEL_BUDGET_TEXT);
+      return;
+    }
+
+    await this.store.setUserState(user.id, null, null);
+
+    if (state.state === "AWAITING_WISHLIST") {
+      await this.messenger.sendMessage(chatId, CANCEL_WISHLIST_TEXT);
+      return;
+    }
+
+    if (
+      state.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
+      state.state === "AWAITING_ANON_MSG_TO_SANTA"
+    ) {
+      await this.messenger.sendMessage(chatId, CANCEL_ANON_TEXT);
+      return;
+    }
+
+    await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+  }
+
+  // -------------------------------------------------------------------------
+  // Callback queries
+  // -------------------------------------------------------------------------
+
+  private async handleCallbackQuery(cbq: TelegramCallbackQuery): Promise<void> {
+    const message = cbq.message;
+    const chat = message?.chat;
+
+    if (!message || !chat) {
+      await this.messenger.answerCallbackQuery(cbq.id, {
+        text: ALERTS.UNKNOWN_ACTION,
+        showAlert: true,
+      });
+      return;
+    }
+
+    // The game is managed in private chats only: group members could otherwise
+    // see buttons and press them on behalf of someone else.
+    if (chat.type !== "private") {
+      await this.messenger.answerCallbackQuery(cbq.id, {
+        text: ALERTS.PRIVATE_CHAT_ONLY,
+        showAlert: true,
+      });
+      return;
+    }
+
+    const action = parseCallbackData(cbq.data ?? "");
+    const from = cbq.from;
+
+    switch (action.type) {
+      case "create_room":
+        await this.messenger.answerCallbackQuery(cbq.id);
+        await this.handleCreateRoom(from, chat.id);
+        return;
+      case "my_games":
+        await this.messenger.answerCallbackQuery(cbq.id);
+        await this.handleMyGames(from, chat.id);
+        return;
+      case "my_game":
+        await this.handleMyGame(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "draw":
+        await this.handleDraw(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "edit_wishlist":
+        await this.handleEditWishlist(cbq, from, chat.id, action.roomId);
+        return;
+      case "participants":
+        await this.handleShowParticipants(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "back":
+        await this.handleBackToCard(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "manage_users":
+        await this.handleManageUsers(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "remove_participant":
+        await this.handleRemoveParticipant(
+          cbq,
+          from,
+          chat.id,
+          message.message_id,
+          action.roomId,
+          action.telegramId,
+        );
+        return;
+      case "anon_to_recipient":
+        await this.handleAnonToRecipient(cbq, from, chat.id, action.roomId);
+        return;
+      case "anon_to_santa":
+        await this.handleAnonToSanta(cbq, from, chat.id, action.roomId, action.santaTelegramId);
+        return;
+      case "cancel_anon":
+        await this.handleCancelAnon(cbq, from, chat.id);
+        return;
+      default:
+        await this.messenger.answerCallbackQuery(cbq.id, {
+          text: ALERTS.UNKNOWN_ACTION,
+          showAlert: true,
+        });
+    }
+  }
+
+  private async handleEditWishlist(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.GAME_ALREADY_STARTED);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.setUserState(from.id, "AWAITING_WISHLIST", room.id);
+    await this.messenger.sendMessage(chatId, buildEditWishlistPrompt(participant.wishlist));
+  }
+
+  private async handleShowParticipants(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+
+    const requester = await this.store.getParticipant(room.id, from.id);
+    if (!requester) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    const { text, keyboard } = buildParticipantsList({
+      room,
+      participants,
+      requesterId: from.id,
+    });
+    await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
+  }
+
+  private async handleBackToCard(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const participantCount = await this.store.countParticipants(room.id);
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    const card = this.buildCardContent(room, participant, participantCount, "view");
+    await this.messenger.editOrSendMessage(chatId, messageId, card.text, card.keyboard);
+  }
+
+  // -------------------------------------------------------------------------
+  // /mygames and room dashboard
+  // -------------------------------------------------------------------------
+
+  private async handleMyGames(user: TelegramUser, chatId: number): Promise<void> {
+    const rooms = await this.store.listUserRooms(user.id);
+    const { text, keyboard } = buildMyGamesList({ rooms, requesterId: user.id });
+    await this.messenger.sendMessage(chatId, text, keyboard);
+  }
+
+  private async handleMyGame(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    if (room.status === "waiting") {
+      const participants = await this.store.listParticipants(room.id);
+      const { text, keyboard } = buildWaitingRoomDashboard({
+        room,
+        participants,
+        viewerId: from.id,
+        botUsername: this.botUsername,
+      });
+      await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
+      return;
+    }
+
+    const recipient = participant.target_telegram_id
+      ? await this.store.getParticipant(room.id, participant.target_telegram_id)
+      : null;
+
+    if (!recipient) {
+      await this.messenger.editOrSendMessage(
+        chatId,
+        messageId,
+        buildMatchedRoomUnavailableText(room),
+      );
+      return;
+    }
+
+    const { text, keyboard } = buildMatchedRoomDashboard({ room, recipient });
+    await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
+  }
+
+  // -------------------------------------------------------------------------
+  // Creator participant removal (only while the room is waiting)
+  // -------------------------------------------------------------------------
+
+  private async handleManageUsers(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_MANAGE);
+      return;
+    }
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.ALREADY_MATCHED);
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    const { text, keyboard } = buildManageUsersPrompt({
+      room,
+      participants,
+      creatorId: from.id,
+    });
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
+  }
+
+  private async handleRemoveParticipant(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+    targetTelegramId: number,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_MANAGE);
+      return;
+    }
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.ALREADY_MATCHED);
+      return;
+    }
+    if (targetTelegramId === room.creator_id) {
+      await this.alert(cbq, ALERTS.CANNOT_REMOVE_CREATOR);
+      return;
+    }
+
+    const target = await this.store.getParticipant(room.id, targetTelegramId);
+    if (!target) {
+      await this.alert(cbq, ALERTS.PARTICIPANT_NOT_FOUND);
+      return;
+    }
+
+    await this.store.removeParticipant(room.id, targetTelegramId);
+
+    // Drop a pending wishlist state of the removed participant for this room.
+    try {
+      const removedState = await this.store.getUserState(targetTelegramId);
+      if (removedState?.active_room_id === room.id) {
+        await this.store.setUserState(targetTelegramId, null, null);
+      }
+    } catch (error) {
+      logger.warn("Failed to clear state of a removed participant", {
+        roomId: room.id,
+        targetTelegramId,
+        reason: errorMessage(error),
+      });
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    // Refresh the removal menu in place, then notify the creator.
+    const remainingParticipants = await this.store.listParticipants(room.id);
+    const menu = buildManageUsersPrompt({
+      room,
+      participants: remainingParticipants,
+      creatorId: from.id,
+    });
+    try {
+      await this.messenger.editOrSendMessage(chatId, messageId, menu.text, menu.keyboard);
+    } catch (error) {
+      logger.warn("Failed to refresh the participant removal menu", {
+        roomId: room.id,
+        reason: errorMessage(error),
+      });
+    }
+
+    await this.messenger.sendMessage(
+      chatId,
+      buildParticipantRemovedText(target.full_name),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Anonymous chat (Santa <-> Recipient)
+  // -------------------------------------------------------------------------
+
+  private async handleAnonToRecipient(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.ANON_ONLY_AFTER_DRAW);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const targetId = participant.target_telegram_id;
+    const target = targetId ? await this.store.getParticipant(room.id, targetId) : null;
+    if (!targetId || !target) {
+      await this.alert(cbq, ALERTS.ANON_TARGET_NOT_FOUND);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.setUserState(
+      from.id,
+      "AWAITING_ANON_MSG_TO_RECIPIENT",
+      room.id,
+      targetId,
+    );
+    await this.messenger.sendMessage(chatId, ANON_TO_RECIPIENT_PROMPT, buildCancelAnonKeyboard());
+  }
+
+  private async handleAnonToSanta(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+    santaTelegramId: number,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.ANON_ONLY_AFTER_DRAW);
+      return;
+    }
+
+    const recipient = await this.store.getParticipant(room.id, from.id);
+    if (!recipient) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, santaTelegramId);
+    if (!santa || santa.telegram_id === from.id) {
+      await this.alert(cbq, ALERTS.ANON_TARGET_NOT_FOUND);
+      return;
+    }
+    if (santa.target_telegram_id !== from.id) {
+      await this.alert(cbq, ALERTS.ANON_NOT_RECIPIENT);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.setUserState(from.id, "AWAITING_ANON_MSG_TO_SANTA", room.id, santaTelegramId);
+    await this.messenger.sendMessage(chatId, ANON_TO_SANTA_PROMPT, buildCancelAnonKeyboard());
+  }
+
+  private async handleCancelAnon(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+  ): Promise<void> {
+    const state = await this.store.getUserState(from.id);
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    if (
+      state?.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
+      state?.state === "AWAITING_ANON_MSG_TO_SANTA"
+    ) {
+      await this.store.setUserState(from.id, null, null);
+      await this.messenger.sendMessage(chatId, CANCEL_ANON_TEXT);
+      return;
+    }
+
+    await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+  }
+
+  private async handleAnonToRecipientInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const messageText = text.trim();
+    if (!messageText) {
+      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelAnonKeyboard());
+      return;
+    }
+
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+    const targetId = state.target_user_id;
+
+    if (!room || room.status !== "matched" || !targetId) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, ANON_CONTEXT_LOST_TEXT);
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, user.id);
+    if (!santa || santa.target_telegram_id !== targetId) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, ANON_CONTEXT_LOST_TEXT);
+      return;
+    }
+
+    try {
+      await this.messenger.sendMessage(
+        targetId,
+        buildSantaToRecipientMessage({ room, text: messageText }),
+        buildReplyToSantaKeyboard(room.id, user.id),
+      );
+    } catch (error) {
+      logger.warn("Failed to deliver an anonymous message to the recipient", {
+        roomId: room.id,
+        senderTelegramId: user.id,
+        targetTelegramId: targetId,
+        reason: errorMessage(error),
+      });
+      await this.store.setUserState(user.id, null, null);
+      await this.safelySendMessage(chatId, ANON_DELIVERY_FAILED_TEXT);
+      return;
+    }
+
+    await this.store.setUserState(user.id, null, null);
+    await this.messenger.sendMessage(chatId, ANON_SENT_TO_RECIPIENT_TEXT);
+  }
+
+  private async handleAnonToSantaInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const messageText = text.trim();
+    if (!messageText) {
+      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelAnonKeyboard());
+      return;
+    }
+
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+    const santaId = state.target_user_id;
+
+    if (!room || room.status !== "matched" || !santaId) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, ANON_CONTEXT_LOST_TEXT);
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, santaId);
+    if (!santa || santa.target_telegram_id !== user.id) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, ANON_CONTEXT_LOST_TEXT);
+      return;
+    }
+
+    try {
+      await this.messenger.sendMessage(
+        santaId,
+        buildRecipientToSantaMessage({ room, text: messageText }),
+        buildWriteAgainKeyboard(room.id),
+      );
+    } catch (error) {
+      logger.warn("Failed to deliver an anonymous reply to Santa", {
+        roomId: room.id,
+        senderTelegramId: user.id,
+        targetTelegramId: santaId,
+        reason: errorMessage(error),
+      });
+      await this.store.setUserState(user.id, null, null);
+      await this.safelySendMessage(chatId, ANON_DELIVERY_FAILED_TEXT);
+      return;
+    }
+
+    await this.store.setUserState(user.id, null, null);
+    await this.messenger.sendMessage(chatId, ANON_SENT_TO_SANTA_TEXT);
+  }
+
+  // -------------------------------------------------------------------------
+  // Drawing pairs
+  // -------------------------------------------------------------------------
+
+  private async handleDraw(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_DRAW);
+      return;
+    }
+
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.ALREADY_MATCHED);
+      return;
+    }
+
+    const currentParticipants = await this.store.listParticipants(room.id);
+    if (currentParticipants.length < MIN_PARTICIPANTS_TO_DRAW) {
+      await this.alert(cbq, ALERTS.NOT_ENOUGH_PARTICIPANTS);
+      return;
+    }
+
+    // Answer immediately: delivering N private messages can take a while and
+    // the Telegram client should stop showing the loading spinner.
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    // Atomic "waiting -> matched" transition. Only one request can win, which
+    // protects against double taps and duplicate webhook deliveries.
+    const claimed = await this.store.claimRoomForDraw(room.id);
+    if (!claimed) {
+      logger.info("Draw claim lost to a concurrent request", { roomId: room.id });
+      return;
+    }
+
+    let participants: Participant[];
+    let assignments: PlannedAssignment[];
+    try {
+      // Re-read after claiming: once the room is "matched" nobody else can
+      // join, so this list is the final set of participants.
+      ({ participants, assignments } = await this.planAndSaveDraw(room.id));
+    } catch (error) {
+      logger.error("Draw failed, rolling back the room", error, { roomId: room.id });
+      await this.rollbackDraw(room.id);
+      await this.safelySendMessage(chatId, DRAW_FAILED_ROLLBACK_TEXT);
+      return;
+    }
+
+    // Pending wishlist/budget inputs for this room are irrelevant now.
+    try {
+      await this.store.clearUserStatesForRoom(room.id);
+    } catch (error) {
+      logger.warn("Failed to clear user states after the draw", {
+        roomId: room.id,
+        reason: errorMessage(error),
+      });
+    }
+
+    // Send every participant their assignment in a private message.
+    const deliveryResults = await runWithConcurrency(
+      assignments,
+      MESSAGE_SEND_CONCURRENCY,
+      async ({ giver, receiver }): Promise<boolean> => {
+        try {
+          await this.messenger.sendMessage(
+            giver.telegram_id,
+            buildAssignmentMessage({ recipient: receiver, budget: room.budget }),
+          );
+          return true;
+        } catch (error) {
+          logger.warn("Failed to deliver an assignment message", {
+            roomId: room.id,
+            giverTelegramId: giver.telegram_id,
+            reason: errorMessage(error),
+          });
+          return false;
+        }
+      },
+    );
+
+    const successCount = deliveryResults.filter(Boolean).length;
+    const failedCount = deliveryResults.length - successCount;
+
+    // Refresh the creator's card so the "draw" button disappears (best effort).
+    const creator = participants.find((participant) => participant.telegram_id === from.id);
+    if (creator) {
+      try {
+        const matchedRoom: Room = { ...room, status: "matched" };
+        const card = this.buildCardContent(matchedRoom, creator, participants.length, "view");
+        await this.messenger.editOrSendMessage(chatId, messageId, card.text, card.keyboard);
+      } catch (error) {
+        logger.warn("Failed to refresh the creator's room card after the draw", {
+          roomId: room.id,
+          reason: errorMessage(error),
+        });
+      }
+    }
+
+    const summary =
+      failedCount === 0
+        ? buildDrawSuccessMessage(successCount)
+        : buildDrawPartialMessage(successCount, failedCount);
+    await this.safelySendMessage(chatId, summary);
+  } // end handleDraw
+
+  /**
+   * Loads the final participant list of a claimed room, builds a cyclic
+   * derangement, validates it and persists the giver -> target pairs.
+   */
+  private async planAndSaveDraw(
+    roomId: string,
+  ): Promise<{ participants: Participant[]; assignments: PlannedAssignment[] }> {
+    const participants = await this.store.listParticipants(roomId);
+    if (participants.length < MIN_PARTICIPANTS_TO_DRAW) {
+      throw new Error(
+        `Expected at least ${MIN_PARTICIPANTS_TO_DRAW} participants after claiming the room, got ${participants.length}.`,
+      );
+    }
+
+    const assignments = this.planAssignments(participants);
+    await this.store.saveAssignments(
+      roomId,
+      assignments.map(({ giver, receiver }) => ({
+        telegramId: giver.telegram_id,
+        targetTelegramId: receiver.telegram_id,
+      })),
+    );
+    return { participants, assignments };
+  }
+
+  /** Builds a cyclic derangement and double-checks it before anything is saved. */
+  private planAssignments(participants: readonly Participant[]): PlannedAssignment[] {
+    const assignments = buildAssignments(participants);
+    const plannedTargets = new Map<number, number>();
+    for (const { giver, receiver } of assignments) {
+      plannedTargets.set(giver.telegram_id, receiver.telegram_id);
+    }
+
+    const valid = isValidDerangement(
+      participants,
+      (participant) => participant.telegram_id,
+      (participant) => plannedTargets.get(participant.telegram_id),
+    );
+    if (!valid) {
+      throw new Error("Generated assignments are not a valid derangement.");
+    }
+    return assignments;
+  }
+
+  private async rollbackDraw(roomId: string): Promise<void> {
+    try {
+      await this.store.clearAssignments(roomId);
+    } catch (error) {
+      logger.error("Failed to clear assignments during draw rollback", error, { roomId });
+    }
+    try {
+      await this.store.releaseRoomDrawClaim(roomId);
+    } catch (error) {
+      logger.error("Failed to release the room draw claim during rollback", error, { roomId });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Small helpers
+  // -------------------------------------------------------------------------
+
+  private async alert(cbq: TelegramCallbackQuery, text: string): Promise<void> {
+    await this.messenger.answerCallbackQuery(cbq.id, { text, showAlert: true });
+  }
+
+  private async safelySendMessage(
+    chatId: number,
+    text: string,
+    keyboard?: InlineKeyboardMarkup,
+  ): Promise<void> {
+    try {
+      await this.messenger.sendMessage(chatId, text, keyboard);
+    } catch (error) {
+      logger.error("Failed to send Telegram message", error, { chatId });
+    }
+  }
+
+  private async notifyUnexpectedError(update: TelegramUpdate): Promise<void> {
+    const cbq = update.callback_query;
+    if (cbq) {
+      await this.messenger.answerCallbackQuery(cbq.id, {
+        text: GENERIC_ERROR_TEXT,
+        showAlert: true,
+      });
+      const chat = cbq.message?.chat;
+      if (chat?.type === "private") {
+        await this.safelySendMessage(chat.id, GENERIC_ERROR_TEXT);
+      }
+      return;
+    }
+
+    const message = update.message;
+    if (message?.chat.type === "private") {
+      await this.safelySendMessage(message.chat.id, GENERIC_ERROR_TEXT);
+    }
+  }
+}

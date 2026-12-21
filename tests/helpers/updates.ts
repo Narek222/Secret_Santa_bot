@@ -1,4 +1,9 @@
-import type { InlineKeyboardButton, TelegramUpdate, TelegramUser } from "@/lib/telegram";
+import type {
+  InlineKeyboardButton,
+  OutgoingKeyboard,
+  TelegramUpdate,
+  TelegramUser,
+} from "@/lib/telegram";
 
 export interface TestUser {
   id: number;
@@ -98,6 +103,12 @@ export function callbackIdOf(update: TelegramUpdate): string {
 }
 
 /** Flattens all callback_data / url values of an inline keyboard. */
-export function keyboardActions(keyboard: { inline_keyboard: InlineKeyboardButton[][] } | undefined): string[] {
-  return (keyboard?.inline_keyboard ?? []).flat().map((button) => button.callback_data ?? button.url ?? "");
+export function keyboardActions(keyboard: OutgoingKeyboard | undefined): string[] {
+  if (!keyboard || !("inline_keyboard" in keyboard)) {
+    return [];
+  }
+  return keyboard.inline_keyboard.flat().map((button) => {
+    const inlineButton: InlineKeyboardButton = button;
+    return inlineButton.callback_data ?? inlineButton.url ?? "";
+  });
 }

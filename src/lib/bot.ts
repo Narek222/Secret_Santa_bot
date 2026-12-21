@@ -28,9 +28,13 @@ import {
   ANON_TO_RECIPIENT_PROMPT,
   ANON_TO_SANTA_PROMPT,
   BUDGET_EMPTY_TEXT,
+  BUTTONS,
+  buildAfterDeleteKeyboard,
   buildAssignmentMessage,
   buildBudgetTooLongText,
-  buildCancelAnonKeyboard,
+  buildCancelStateKeyboard,
+  buildConfirmDeleteRoomKeyboard,
+  buildConfirmDeleteRoomText,
   buildCreateRoomKeyboard,
   buildCreateRoomPrompt,
   buildDrawPartialMessage,
@@ -38,19 +42,24 @@ import {
   buildEditWishlistPrompt,
   buildFallbackText,
   buildGameAlreadyStartedText,
+  buildHowToPlayKeyboard,
+  buildHowToPlayText,
   buildJoinGameKeyboard,
   buildJoinRoomPrompt,
+  buildKickedNotificationText,
+  buildLeftRoomText,
+  buildMainMenuKeyboard,
   buildManageUsersPrompt,
   buildMatchedRoomDashboard,
   buildMatchedRoomUnavailableText,
   buildMyGamesList,
   buildOpenBotKeyboard,
-  buildParticipantRemovedText,
   buildParticipantsList,
   buildRecipientToSantaMessage,
   buildReplyToSantaKeyboard,
   buildResumeBudgetPrompt,
   buildRoomCard,
+  buildRoomDeletedNotificationText,
   buildRoomNotFoundText,
   buildSantaToRecipientMessage,
   buildWaitingRoomDashboard,
@@ -70,6 +79,7 @@ import {
   HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
   ROOM_CONTEXT_LOST_TEXT,
+  ROOM_DELETED_SUCCESS_TEXT,
   UNKNOWN_COMMAND_TEXT,
   WISHLIST_EMPTY_TEXT,
   WISHLIST_GAME_STARTED_TEXT,
@@ -87,6 +97,7 @@ import { DuplicateRoomCodeError, type BotStore } from "./store";
 import type {
   InlineKeyboardMarkup,
   Messenger,
+  OutgoingKeyboard,
   TelegramCallbackQuery,
   TelegramMessage,
   TelegramUpdate,
@@ -249,7 +260,7 @@ export class SecretSantaBot {
     await this.messenger.sendMessage(
       chatId,
       buildWelcomeText(user.first_name),
-      buildCreateRoomKeyboard(),
+      buildMainMenuKeyboard(),
     );
   }
 
@@ -279,7 +290,11 @@ export class SecretSantaBot {
       // The creator opened their own invite link before entering the budget.
       if (room.creator_id === user.id) {
         await this.store.setUserState(user.id, "AWAITING_BUDGET", room.id);
-        await this.messenger.sendMessage(chatId, buildResumeBudgetPrompt());
+        await this.messenger.sendMessage(
+          chatId,
+          buildResumeBudgetPrompt(),
+          buildCancelStateKeyboard(),
+        );
         return;
       }
       // Nobody else can receive the invite link this early, but stay defensive.
@@ -310,6 +325,7 @@ export class SecretSantaBot {
     await this.messenger.sendMessage(
       chatId,
       buildJoinRoomPrompt(room.budget, Boolean(existingParticipant)),
+      buildCancelStateKeyboard(),
     );
   }
 
@@ -330,7 +346,11 @@ export class SecretSantaBot {
         draft.status === "waiting" &&
         !hasText(draft.budget)
       ) {
-        await this.messenger.sendMessage(chatId, buildResumeBudgetPrompt());
+        await this.messenger.sendMessage(
+          chatId,
+          buildResumeBudgetPrompt(),
+          buildCancelStateKeyboard(),
+        );
         return;
       }
     }
@@ -357,7 +377,7 @@ export class SecretSantaBot {
       throw error;
     }
 
-    await this.messenger.sendMessage(chatId, buildCreateRoomPrompt());
+    await this.messenger.sendMessage(chatId, buildCreateRoomPrompt(), buildCancelStateKeyboard());
   }
 
   /** Inserts a room, retrying with a new random code on unique-code collisions. */
@@ -416,10 +436,26 @@ export class SecretSantaBot {
   // -------------------------------------------------------------------------
 
   private async handlePlainText(user: TelegramUser, chatId: number, text: string): Promise<void> {
+    const shortcut = text.trim();
+
+    // Persistent bottom-menu shortcuts work regardless of any active text state.
+    if (shortcut === BUTTONS.CREATE_ROOM) {
+      await this.handleCreateRoom(user, chatId);
+      return;
+    }
+    if (shortcut === BUTTONS.MY_GAMES) {
+      await this.handleMyGames(user, chatId);
+      return;
+    }
+    if (shortcut === BUTTONS.HOW_TO_PLAY) {
+      await this.messenger.sendMessage(chatId, buildHowToPlayText(), buildHowToPlayKeyboard());
+      return;
+    }
+
     const state = await this.store.getUserState(user.id);
 
     if (!state?.state) {
-      await this.messenger.sendMessage(chatId, buildFallbackText(), buildCreateRoomKeyboard());
+      await this.messenger.sendMessage(chatId, buildFallbackText(), buildMainMenuKeyboard());
       return;
     }
 
@@ -439,7 +475,7 @@ export class SecretSantaBot {
       default:
         // Unknown/legacy state: clear it and fall back to the hint.
         await this.store.setUserState(user.id, null, null);
-        await this.messenger.sendMessage(chatId, buildFallbackText(), buildCreateRoomKeyboard());
+        await this.messenger.sendMessage(chatId, buildFallbackText(), buildMainMenuKeyboard());
     }
   }
 
@@ -453,29 +489,41 @@ export class SecretSantaBot {
 
     if (!room || room.creator_id !== user.id) {
       await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, ROOM_CONTEXT_LOST_TEXT);
+      await this.messenger.sendMessage(
+        chatId,
+        ROOM_CONTEXT_LOST_TEXT,
+        buildMainMenuKeyboard(),
+      );
       return;
     }
 
     if (room.status !== "waiting") {
       await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, buildGameAlreadyStartedText());
+      await this.messenger.sendMessage(
+        chatId,
+        buildGameAlreadyStartedText(),
+        buildMainMenuKeyboard(),
+      );
       return;
     }
 
     const budget = normalizeWhitespace(text);
     if (!budget) {
-      await this.messenger.sendMessage(chatId, BUDGET_EMPTY_TEXT);
+      await this.messenger.sendMessage(chatId, BUDGET_EMPTY_TEXT, buildCancelStateKeyboard());
       return;
     }
     if (budget.length > BUDGET_MAX_LENGTH) {
-      await this.messenger.sendMessage(chatId, buildBudgetTooLongText());
+      await this.messenger.sendMessage(chatId, buildBudgetTooLongText(), buildCancelStateKeyboard());
       return;
     }
 
     await this.store.updateRoom(room.id, { budget });
     await this.store.setUserState(user.id, "AWAITING_WISHLIST", room.id);
-    await this.messenger.sendMessage(chatId, buildWishlistPromptAfterBudget(budget));
+    await this.messenger.sendMessage(
+      chatId,
+      buildWishlistPromptAfterBudget(budget),
+      buildCancelStateKeyboard(),
+    );
   }
 
   private async handleWishlistInput(
@@ -488,30 +536,34 @@ export class SecretSantaBot {
 
     if (!room) {
       await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, WISHLIST_ROOM_MISSING_TEXT);
-      return;
-    }
-
-    if (room.status !== "waiting") {
-      await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, WISHLIST_GAME_STARTED_TEXT);
+      await this.messenger.sendMessage(
+        chatId,
+        WISHLIST_ROOM_MISSING_TEXT,
+        buildMainMenuKeyboard(),
+      );
       return;
     }
 
     const participant = await this.store.getParticipant(room.id, user.id);
     if (!participant) {
       await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, WISHLIST_NOT_PARTICIPANT_TEXT);
+      await this.messenger.sendMessage(
+        chatId,
+        room.status !== "waiting"
+          ? WISHLIST_GAME_STARTED_TEXT
+          : WISHLIST_NOT_PARTICIPANT_TEXT,
+        buildMainMenuKeyboard(),
+      );
       return;
     }
 
     const wishlist = text.trim();
     if (!wishlist) {
-      await this.messenger.sendMessage(chatId, WISHLIST_EMPTY_TEXT);
+      await this.messenger.sendMessage(chatId, WISHLIST_EMPTY_TEXT, buildCancelStateKeyboard());
       return;
     }
     if (wishlist.length > WISHLIST_MAX_LENGTH) {
-      await this.messenger.sendMessage(chatId, buildWishlistTooLongText());
+      await this.messenger.sendMessage(chatId, buildWishlistTooLongText(), buildCancelStateKeyboard());
       return;
     }
 
@@ -554,7 +606,7 @@ export class SecretSantaBot {
     const state = await this.store.getUserState(user.id);
 
     if (!state?.state) {
-      await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+      await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT, buildMainMenuKeyboard());
       return;
     }
 
@@ -578,14 +630,14 @@ export class SecretSantaBot {
         }
       }
       await this.store.setUserState(user.id, null, null);
-      await this.messenger.sendMessage(chatId, CANCEL_BUDGET_TEXT);
+      await this.messenger.sendMessage(chatId, CANCEL_BUDGET_TEXT, buildMainMenuKeyboard());
       return;
     }
 
     await this.store.setUserState(user.id, null, null);
 
     if (state.state === "AWAITING_WISHLIST") {
-      await this.messenger.sendMessage(chatId, CANCEL_WISHLIST_TEXT);
+      await this.messenger.sendMessage(chatId, CANCEL_WISHLIST_TEXT, buildMainMenuKeyboard());
       return;
     }
 
@@ -593,11 +645,11 @@ export class SecretSantaBot {
       state.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
       state.state === "AWAITING_ANON_MSG_TO_SANTA"
     ) {
-      await this.messenger.sendMessage(chatId, CANCEL_ANON_TEXT);
+      await this.messenger.sendMessage(chatId, CANCEL_ANON_TEXT, buildMainMenuKeyboard());
       return;
     }
 
-    await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+    await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT, buildMainMenuKeyboard());
   }
 
   // -------------------------------------------------------------------------
@@ -641,6 +693,10 @@ export class SecretSantaBot {
       case "my_game":
         await this.handleMyGame(cbq, from, chat.id, message.message_id, action.roomId);
         return;
+      case "view_room":
+      case "back":
+        await this.handleBackToCard(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
       case "draw":
         await this.handleDraw(cbq, from, chat.id, message.message_id, action.roomId);
         return;
@@ -649,9 +705,6 @@ export class SecretSantaBot {
         return;
       case "participants":
         await this.handleShowParticipants(cbq, from, chat.id, message.message_id, action.roomId);
-        return;
-      case "back":
-        await this.handleBackToCard(cbq, from, chat.id, message.message_id, action.roomId);
         return;
       case "manage_users":
         await this.handleManageUsers(cbq, from, chat.id, message.message_id, action.roomId);
@@ -666,14 +719,24 @@ export class SecretSantaBot {
           action.telegramId,
         );
         return;
+      case "leave_room":
+        await this.handleLeaveRoom(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "confirm_delete_room":
+        await this.handleConfirmDeleteRoom(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "delete_room":
+        await this.handleDeleteRoom(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
       case "anon_to_recipient":
         await this.handleAnonToRecipient(cbq, from, chat.id, action.roomId);
         return;
       case "anon_to_santa":
         await this.handleAnonToSanta(cbq, from, chat.id, action.roomId, action.santaTelegramId);
         return;
+      case "cancel_state":
       case "cancel_anon":
-        await this.handleCancelAnon(cbq, from, chat.id);
+        await this.handleCancelState(cbq, from, chat.id);
         return;
       default:
         await this.messenger.answerCallbackQuery(cbq.id, {
@@ -694,10 +757,6 @@ export class SecretSantaBot {
       await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
       return;
     }
-    if (room.status !== "waiting") {
-      await this.alert(cbq, ALERTS.GAME_ALREADY_STARTED);
-      return;
-    }
 
     const participant = await this.store.getParticipant(room.id, from.id);
     if (!participant) {
@@ -707,7 +766,11 @@ export class SecretSantaBot {
 
     await this.messenger.answerCallbackQuery(cbq.id);
     await this.store.setUserState(from.id, "AWAITING_WISHLIST", room.id);
-    await this.messenger.sendMessage(chatId, buildEditWishlistPrompt(participant.wishlist));
+    await this.messenger.sendMessage(
+      chatId,
+      buildEditWishlistPrompt(participant.wishlist),
+      buildCancelStateKeyboard(),
+    );
   }
 
   private async handleShowParticipants(
@@ -822,7 +885,11 @@ export class SecretSantaBot {
       return;
     }
 
-    const { text, keyboard } = buildMatchedRoomDashboard({ room, recipient });
+    const { text, keyboard } = buildMatchedRoomDashboard({
+      room,
+      recipient,
+      viewerId: from.id,
+    });
     await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
   }
 
@@ -895,7 +962,7 @@ export class SecretSantaBot {
 
     await this.store.removeParticipant(room.id, targetTelegramId);
 
-    // Drop a pending wishlist state of the removed participant for this room.
+    // Drop a pending wishlist/input state of the removed participant for this room.
     try {
       const removedState = await this.store.getUserState(targetTelegramId);
       if (removedState?.active_room_id === room.id) {
@@ -909,9 +976,13 @@ export class SecretSantaBot {
       });
     }
 
-    await this.messenger.answerCallbackQuery(cbq.id);
+    // Politely notify the removed participant (best effort: they may have blocked the bot).
+    await this.safelySendMessage(
+      targetTelegramId,
+      buildKickedNotificationText(room.code),
+    );
 
-    // Refresh the removal menu in place, then notify the creator.
+    // Refresh the creator's removal menu immediately in place.
     const remainingParticipants = await this.store.listParticipants(room.id);
     const menu = buildManageUsersPrompt({
       room,
@@ -927,9 +998,140 @@ export class SecretSantaBot {
       });
     }
 
-    await this.messenger.sendMessage(
+    await this.messenger.answerCallbackQuery(cbq.id, {
+      text: ALERTS.PARTICIPANT_REMOVED,
+    });
+  }
+
+  private async handleLeaveRoom(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.LEAVE_ONLY_WHILE_WAITING);
+      return;
+    }
+    if (room.creator_id === from.id) {
+      await this.alert(cbq, ALERTS.CANNOT_LEAVE_AS_CREATOR);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    await this.store.removeParticipant(room.id, from.id);
+
+    try {
+      const state = await this.store.getUserState(from.id);
+      if (state?.active_room_id === room.id) {
+        await this.store.setUserState(from.id, null, null);
+      }
+    } catch (error) {
+      logger.warn("Failed to clear state after leaving a room", {
+        roomId: room.id,
+        telegramId: from.id,
+        reason: errorMessage(error),
+      });
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id, { text: ALERTS.LEFT_ROOM });
+    await this.messenger.editOrSendMessage(
       chatId,
-      buildParticipantRemovedText(target.full_name),
+      messageId,
+      buildLeftRoomText(room),
+      buildAfterDeleteKeyboard(),
+    );
+  }
+
+  private async handleConfirmDeleteRoom(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_DELETE);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      buildConfirmDeleteRoomText(room),
+      buildConfirmDeleteRoomKeyboard(room),
+    );
+  }
+
+  private async handleDeleteRoom(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_DELETE);
+      return;
+    }
+
+    // Fetch members before deleting so they can still be notified afterwards.
+    const participants = await this.store.listParticipants(room.id);
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    try {
+      await this.store.clearUserStatesForRoom(room.id);
+    } catch (error) {
+      logger.warn("Failed to clear user states before deleting a room", {
+        roomId: room.id,
+        reason: errorMessage(error),
+      });
+    }
+    await this.store.deleteRoom(room.id);
+
+    const otherParticipants = participants.filter(
+      (participant) => participant.telegram_id !== room.creator_id,
+    );
+    await runWithConcurrency(
+      otherParticipants,
+      MESSAGE_SEND_CONCURRENCY,
+      async (participant): Promise<boolean> => {
+        await this.safelySendMessage(
+          participant.telegram_id,
+          buildRoomDeletedNotificationText(room.code),
+        );
+        return true;
+      },
+    );
+
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      ROOM_DELETED_SUCCESS_TEXT,
+      buildAfterDeleteKeyboard(),
     );
   }
 
@@ -973,7 +1175,7 @@ export class SecretSantaBot {
       room.id,
       targetId,
     );
-    await this.messenger.sendMessage(chatId, ANON_TO_RECIPIENT_PROMPT, buildCancelAnonKeyboard());
+    await this.messenger.sendMessage(chatId, ANON_TO_RECIPIENT_PROMPT, buildCancelStateKeyboard());
   }
 
   private async handleAnonToSanta(
@@ -1011,27 +1213,16 @@ export class SecretSantaBot {
 
     await this.messenger.answerCallbackQuery(cbq.id);
     await this.store.setUserState(from.id, "AWAITING_ANON_MSG_TO_SANTA", room.id, santaTelegramId);
-    await this.messenger.sendMessage(chatId, ANON_TO_SANTA_PROMPT, buildCancelAnonKeyboard());
+    await this.messenger.sendMessage(chatId, ANON_TO_SANTA_PROMPT, buildCancelStateKeyboard());
   }
 
-  private async handleCancelAnon(
+  private async handleCancelState(
     cbq: TelegramCallbackQuery,
     from: TelegramUser,
     chatId: number,
   ): Promise<void> {
-    const state = await this.store.getUserState(from.id);
     await this.messenger.answerCallbackQuery(cbq.id);
-
-    if (
-      state?.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
-      state?.state === "AWAITING_ANON_MSG_TO_SANTA"
-    ) {
-      await this.store.setUserState(from.id, null, null);
-      await this.messenger.sendMessage(chatId, CANCEL_ANON_TEXT);
-      return;
-    }
-
-    await this.messenger.sendMessage(chatId, CANCEL_NOTHING_TEXT);
+    await this.handleCancel(from, chatId);
   }
 
   private async handleAnonToRecipientInput(
@@ -1042,7 +1233,7 @@ export class SecretSantaBot {
   ): Promise<void> {
     const messageText = text.trim();
     if (!messageText) {
-      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelAnonKeyboard());
+      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelStateKeyboard());
       return;
     }
 
@@ -1092,7 +1283,7 @@ export class SecretSantaBot {
   ): Promise<void> {
     const messageText = text.trim();
     if (!messageText) {
-      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelAnonKeyboard());
+      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelStateKeyboard());
       return;
     }
 
@@ -1317,7 +1508,7 @@ export class SecretSantaBot {
   private async safelySendMessage(
     chatId: number,
     text: string,
-    keyboard?: InlineKeyboardMarkup,
+    keyboard?: OutgoingKeyboard,
   ): Promise<void> {
     try {
       await this.messenger.sendMessage(chatId, text, keyboard);

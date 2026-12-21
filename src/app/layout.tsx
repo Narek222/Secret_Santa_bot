@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Secret Santa — Գաղտնի Ձմեռ պապիկ",
+  title: "SecretSantaArmenia — Գաղտնի Ձմեռ պապիկ",
   description:
     "Գաղտնի նվերների փոխանակման խաղ Telegram-ում․ ստեղծեք խաղ, հրավիրեք ընկերներին և վստահեք զույգերի բաշխումը բոտին։",
 };

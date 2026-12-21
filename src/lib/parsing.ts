@@ -67,10 +67,15 @@ export type CallbackAction =
   | { type: "edit_wishlist"; roomId: string }
   | { type: "participants"; roomId: string }
   | { type: "back"; roomId: string }
+  | { type: "view_room"; roomId: string }
   | { type: "manage_users"; roomId: string }
   | { type: "remove_participant"; roomId: string; telegramId: number }
+  | { type: "confirm_delete_room"; roomId: string }
+  | { type: "delete_room"; roomId: string }
+  | { type: "leave_room"; roomId: string }
   | { type: "anon_to_recipient"; roomId: string }
   | { type: "anon_to_santa"; roomId: string; santaTelegramId: number }
+  | { type: "cancel_state" }
   | { type: "cancel_anon" }
   | { type: "unknown" };
 
@@ -79,8 +84,12 @@ type RoomCallbackType =
   | "edit_wishlist"
   | "participants"
   | "back"
+  | "view_room"
   | "my_game"
   | "manage_users"
+  | "confirm_delete_room"
+  | "delete_room"
+  | "leave_room"
   | "anon_to_recipient";
 
 function roomCallbackAction<T extends RoomCallbackType>(
@@ -119,6 +128,9 @@ export function parseCallbackData(data: string): CallbackAction {
   if (data === CALLBACK.MY_GAMES) {
     return { type: "my_games" };
   }
+  if (data === CALLBACK.CANCEL_STATE) {
+    return { type: "cancel_state" };
+  }
   if (data === CALLBACK.CANCEL_ANON) {
     return { type: "cancel_anon" };
   }
@@ -137,6 +149,9 @@ export function parseCallbackData(data: string): CallbackAction {
   if (data.startsWith(CALLBACK.BACK_PREFIX)) {
     return roomCallbackAction("back", data.slice(CALLBACK.BACK_PREFIX.length));
   }
+  if (data.startsWith(CALLBACK.VIEW_ROOM_PREFIX)) {
+    return roomCallbackAction("view_room", data.slice(CALLBACK.VIEW_ROOM_PREFIX.length));
+  }
   if (data.startsWith(CALLBACK.MANAGE_USERS_PREFIX)) {
     return roomCallbackAction("manage_users", data.slice(CALLBACK.MANAGE_USERS_PREFIX.length));
   }
@@ -145,6 +160,25 @@ export function parseCallbackData(data: string): CallbackAction {
     return parsed
       ? { type: "remove_participant", roomId: parsed.roomId, telegramId: parsed.telegramId }
       : { type: "unknown" };
+  }
+  if (data.startsWith("rmuser_")) {
+    // Legacy prefix kept for buttons sent before the switch to "kick_".
+    const parsed = parseRoomAndUserSuffix(data.slice("rmuser_".length));
+    return parsed
+      ? { type: "remove_participant", roomId: parsed.roomId, telegramId: parsed.telegramId }
+      : { type: "unknown" };
+  }
+  if (data.startsWith(CALLBACK.CONFIRM_DELETE_ROOM_PREFIX)) {
+    return roomCallbackAction(
+      "confirm_delete_room",
+      data.slice(CALLBACK.CONFIRM_DELETE_ROOM_PREFIX.length),
+    );
+  }
+  if (data.startsWith(CALLBACK.DELETE_ROOM_PREFIX)) {
+    return roomCallbackAction("delete_room", data.slice(CALLBACK.DELETE_ROOM_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.LEAVE_ROOM_PREFIX)) {
+    return roomCallbackAction("leave_room", data.slice(CALLBACK.LEAVE_ROOM_PREFIX.length));
   }
   if (data.startsWith(CALLBACK.ANON_TO_RECIPIENT_PREFIX)) {
     return roomCallbackAction(

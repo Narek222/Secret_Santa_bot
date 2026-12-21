@@ -35,10 +35,15 @@ export const CALLBACK = {
   EDIT_WISHLIST_PREFIX: "edit_wishlist_",
   PARTICIPANTS_PREFIX: "participants_",
   BACK_PREFIX: "back_",
+  VIEW_ROOM_PREFIX: "view_room_",
   MANAGE_USERS_PREFIX: "manage_users_",
-  REMOVE_PARTICIPANT_PREFIX: "rmuser_",
+  REMOVE_PARTICIPANT_PREFIX: "kick_",
+  CONFIRM_DELETE_ROOM_PREFIX: "confirm_delete_room_",
+  DELETE_ROOM_PREFIX: "delete_room_",
+  LEAVE_ROOM_PREFIX: "leave_room_",
   ANON_TO_RECIPIENT_PREFIX: "anon_to_recipient_",
   ANON_TO_SANTA_PREFIX: "anon_to_santa_",
+  CANCEL_STATE: "cancel_state",
   CANCEL_ANON: "cancel_anon",
 } as const;
 

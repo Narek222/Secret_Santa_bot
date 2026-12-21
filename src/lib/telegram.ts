@@ -48,11 +48,26 @@ export interface InlineKeyboardButton {
   text: string;
   callback_data?: string;
   url?: string;
+  switch_inline_query?: string;
 }
 
 export interface InlineKeyboardMarkup {
   inline_keyboard: InlineKeyboardButton[][];
 }
+
+export interface KeyboardButton {
+  text: string;
+}
+
+export interface ReplyKeyboardMarkup {
+  keyboard: KeyboardButton[][];
+  resize_keyboard?: boolean;
+  one_time_keyboard?: boolean;
+  is_persistent?: boolean;
+  input_field_placeholder?: string;
+}
+
+export type OutgoingKeyboard = InlineKeyboardMarkup | ReplyKeyboardMarkup;
 
 export interface BotCommand {
   command: string;
@@ -167,8 +182,8 @@ export class TelegramApi {
  * Tests provide a fake implementation that records the calls.
  */
 export interface Messenger {
-  /** Sends an HTML formatted message. Throws when Telegram rejects the call. */
-  sendMessage(chatId: number, text: string, keyboard?: InlineKeyboardMarkup): Promise<void>;
+  /** Sends an HTML formatted message with an optional inline or reply keyboard. Throws when Telegram rejects the call. */
+  sendMessage(chatId: number, text: string, keyboard?: OutgoingKeyboard): Promise<void>;
   /**
    * Edits a message in place, falling back to a new message when the original
    * cannot be edited anymore. "message is not modified" is treated as success.
@@ -198,7 +213,7 @@ export function createTelegramMessenger(api: TelegramApi): Messenger {
   async function sendMessage(
     chatId: number,
     text: string,
-    keyboard?: InlineKeyboardMarkup,
+    keyboard?: OutgoingKeyboard,
   ): Promise<void> {
     await api.call("sendMessage", {
       chat_id: chatId,

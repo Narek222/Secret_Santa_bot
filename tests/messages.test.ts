@@ -6,10 +6,19 @@ import { escapeHtml, normalizeWhitespace, normalizeUsername } from "@/lib/format
 import {
   ALERTS,
   buildAssignmentMessage,
+  buildCancelStateKeyboard,
+  buildConfirmDeleteRoomKeyboard,
+  buildConfirmDeleteRoomText,
   buildCreateRoomPrompt,
+  buildHowToPlayKeyboard,
+  buildHowToPlayText,
+  buildKickedNotificationText,
+  buildMainMenuKeyboard,
+  buildManageUsersPrompt,
   buildParticipantsList,
   buildRoomCard,
   buildRoomCardKeyboard,
+  buildRoomDeletedNotificationText,
   buildWelcomeText,
   BUTTONS,
 } from "@/lib/messages";
@@ -66,16 +75,29 @@ describe("format helpers", () => {
 describe("Armenian UI texts", () => {
   it("uses the required button labels and exact alert", () => {
     expect(BUTTONS.CREATE_ROOM).toBe("🎅 Ստեղծել նոր խաղ");
-    expect(BUTTONS.EDIT_WISHLIST).toBe("✏️ Փոխել ցանկությունները");
-    expect(BUTTONS.PARTICIPANTS).toBe("👥 Մասնակիցների ցուցակ");
+    expect(BUTTONS.MY_GAMES).toBe("🎮 Իմ խաղերը");
+    expect(BUTTONS.HOW_TO_PLAY).toBe("ℹ️ Ինչպես խաղալ");
+    expect(BUTTONS.EDIT_WISHLIST).toBe("✏️ Փոխել ցանկությունը");
+    expect(BUTTONS.EDIT_MY_WISHLIST).toBe("✏️ Փոխել իմ ցանկությունը");
+    expect(BUTTONS.PARTICIPANTS).toBe("👥 Մասնակիցներ");
     expect(BUTTONS.DRAW).toBe("🎲 Բաժանել զույգերին");
+    expect(BUTTONS.SHARE_LINK).toBe("📤 Կիսվել հղումով");
+    expect(BUTTONS.LEAVE_ROOM).toBe("🚪 Դուրս գալ խաղից");
+    expect(BUTTONS.REFRESH).toBe("🔄 Թարմացնել");
+    expect(BUTTONS.MANAGE_USERS).toBe("👥 Կառավարել մասնակցիներին");
+    expect(BUTTONS.DELETE_ROOM).toBe("🗑 Ջնջել խաղը");
+    expect(BUTTONS.ANON_TO_RECIPIENT).toBe("✉️ Անանուն գրել ստացողին");
+    expect(BUTTONS.CANCEL).toBe("❌ Չեղարկել");
+    expect(BUTTONS.CONFIRM_DELETE).toBe("✅ Այո, ջնջել");
+    expect(BUTTONS.CANCEL_DELETE).toBe("🔙 Չեղարկել");
+    expect(BUTTONS.START_NOW).toBe("🎅 Սկսել հիմա");
     expect(ALERTS.NOT_ENOUGH_PARTICIPANTS).toBe("Անհրաժեշտ է առնվազն 3 մասնակից");
   });
 
   it("welcomes the user by name and escapes HTML in it", () => {
     const text = buildWelcomeText("Ա<նի");
     expect(text).toContain("Բարև, Ա&lt;նի։");
-    expect(text).toContain("Secret Santa");
+    expect(text).toContain("SecretSantaArmenia");
   });
 
   it("asks for the budget with the expected Armenian wording", () => {
@@ -89,6 +111,67 @@ describe("Armenian UI texts", () => {
       "https://t.me/SecretSantaBot?start=room_K7M2QX",
     );
   });
+
+  it("builds the persistent main menu, guide and cancel keyboards", () => {
+    expect(buildMainMenuKeyboard()).toEqual({
+      keyboard: [
+        [{ text: "🎅 Ստեղծել նոր խաղ" }],
+        [{ text: "🎮 Իմ խաղերը" }, { text: "ℹ️ Ինչպես խաղալ" }],
+      ],
+      resize_keyboard: true,
+      is_persistent: true,
+    });
+
+    const guide = buildHowToPlayText();
+    expect(guide).toContain("1. Ստեղծեք խաղ");
+    expect(guide).toContain("2. Կիսվեք հրավերի հղումով");
+    expect(guide).toContain("3. Բաժանեք զույգերը");
+    expect(guide).toContain("4. Անանուն շփում");
+    expect(buildHowToPlayKeyboard()).toEqual({
+      inline_keyboard: [[{ text: "🎅 Սկսել հիմա", callback_data: "create_room" }]],
+    });
+
+    expect(buildCancelStateKeyboard()).toEqual({
+      inline_keyboard: [[{ text: "❌ Չեղարկել", callback_data: "cancel_state" }]],
+    });
+  });
+
+  it("builds the manage-users, delete-confirmation and notification texts", () => {
+    const room = makeRoom();
+    const creator = makeParticipant({ telegram_id: 1, full_name: "Անի <Պետրոսյան>" });
+    const member = makeParticipant({ telegram_id: 2, full_name: "Կարեն & Ընկեր" });
+
+    const menu = buildManageUsersPrompt({ room, participants: [creator, member], creatorId: 1 });
+    expect(menu.text).toContain("<code>K7M2QX</code>");
+    expect(menu.keyboard).toEqual({
+      inline_keyboard: [
+        [
+          {
+            text: "❌ Հեռացնել՝ Կարեն & Ընկեր",
+            callback_data: `kick_${ROOM_ID}_2`,
+          },
+        ],
+      ],
+    });
+
+    expect(buildConfirmDeleteRoomText(room)).toBe(
+      `⚠️ Վստա՞հ եք, որ ցանկանում եք ընդմիշտ ջնջել <b>#K7M2QX</b> խաղը։ Բոլոր տվյալները կջնջվեն։`,
+    );
+    expect(buildConfirmDeleteRoomKeyboard(room)).toEqual({
+      inline_keyboard: [
+        [
+          { text: "✅ Այո, ջնջել", callback_data: `delete_room_${ROOM_ID}` },
+          { text: "🔙 Չեղարկել", callback_data: `view_room_${ROOM_ID}` },
+        ],
+      ],
+    });
+    expect(buildKickedNotificationText("K7M2QX")).toBe(
+      "ℹ️ Դուք հեռացվել եք <b>#K7M2QX</b> Գաղտնի Սանտա խաղից կազմակերպչի կողմից։",
+    );
+    expect(buildRoomDeletedNotificationText("K7M2QX")).toBe(
+      "ℹ️ <b>#K7M2QX</b> Գաղտնի Սանտա խաղը ջնջվել է կազմակերպչի կողմից։",
+    );
+  });
 });
 
 describe("buildAssignmentMessage", () => {
@@ -98,10 +181,10 @@ describe("buildAssignmentMessage", () => {
       budget: "5,000 - 10,000 դրամ",
     });
 
-    expect(text).toContain("<b>Կարեն Հակոբյան</b>");
+    expect(text).toContain("<b>Կարեն Հակոբյան-ին</b>");
     expect(text).toContain("📱 Թեգը՝ @karen_h");
     expect(text).toContain("💰 Բյուջե՝ 5,000 - 10,000 դրամ");
-    expect(text).toContain("📝 Նվերի ցանկություն՝\nՍուրճի բաժակ");
+    expect(text).toContain("📝 Նվերի ցանկություն՝\n<blockquote>Սուրճի բաժակ</blockquote>");
     expect(text).toContain("գաղտնիք");
   });
 
@@ -126,9 +209,11 @@ describe("buildAssignmentMessage", () => {
       budget: "<i>5,000</i>",
     });
 
-    expect(text).toContain("<b>A&lt;B &amp; C</b>");
+    expect(text).toContain("<b>A&lt;B &amp; C-ին</b>");
     expect(text).toContain("@user_&lt;x&gt;");
-    expect(text).toContain("&lt;b&gt;not bold&lt;/b&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(text).toContain(
+      "<blockquote>&lt;b&gt;not bold&lt;/b&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;</blockquote>",
+    );
     expect(text).toContain("&lt;i&gt;5,000&lt;/i&gt;");
     expect(text).not.toContain("<script>");
   });
@@ -161,19 +246,39 @@ describe("buildRoomCard", () => {
     expect(card.text).toContain("https://t.me/SecretSantaBot?start=room_K7M2QX");
 
     const rows = card.keyboard.inline_keyboard;
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.map((button) => button.text)).toEqual([BUTTONS.EDIT_WISHLIST, BUTTONS.PARTICIPANTS]);
-    expect(rows[0]?.[0]?.callback_data).toBe(`edit_wishlist_${ROOM_ID}`);
-    expect(rows[0]?.[1]?.callback_data).toBe(`participants_${ROOM_ID}`);
-    expect(rows[1]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]?.[0]?.text).toBe(BUTTONS.SHARE_LINK);
+    expect(rows[0]?.[0]?.url).toContain("https://t.me/share/url?url=");
+    expect(rows[0]?.[0]?.url).toContain(encodeURIComponent(`https://t.me/SecretSantaBot?start=room_K7M2QX`));
+    expect(rows[0]?.[0]?.url).toContain(encodeURIComponent("Միացիր մեր Գաղտնի Սանտա խաղին 🎅🎁"));
+    expect(rows[1]?.map((button) => button.text)).toEqual([
+      BUTTONS.EDIT_WISHLIST,
+      `${BUTTONS.PARTICIPANTS} (2)`,
+    ]);
+    expect(rows[1]?.[0]?.callback_data).toBe(`edit_wishlist_${ROOM_ID}`);
+    expect(rows[1]?.[1]?.callback_data).toBe(`participants_${ROOM_ID}`);
+    expect(rows[2]).toEqual([{ text: BUTTONS.REFRESH, callback_data: `view_room_${ROOM_ID}` }]);
+    expect(rows[3]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
+    expect(rows[4]).toEqual([
+      { text: BUTTONS.MANAGE_USERS, callback_data: `manage_users_${ROOM_ID}` },
+      { text: BUTTONS.DELETE_ROOM, callback_data: `confirm_delete_room_${ROOM_ID}` },
+    ]);
   });
 
-  it("hides the draw button from non-creators", () => {
-    const keyboard = buildRoomCardKeyboard(makeRoom(), 999);
+  it("hides creator controls and shows leave/refresh buttons for non-creators", () => {
+    const keyboard = buildRoomCardKeyboard(makeRoom(), 999, {
+      participantCount: 2,
+      botUsername: "SecretSantaBot",
+    });
     expect(callbackData(keyboard)).toEqual([
+      expect.stringContaining("https://t.me/share/url?url="),
       `edit_wishlist_${ROOM_ID}`,
       `participants_${ROOM_ID}`,
+      `leave_room_${ROOM_ID}`,
+      `view_room_${ROOM_ID}`,
     ]);
+    expect(callbackData(keyboard)).not.toContain(`draw_${ROOM_ID}`);
+    expect(callbackData(keyboard)).not.toContain(`manage_users_${ROOM_ID}`);
   });
 
   it("uses the right header per mode and escapes the wishlist", () => {
@@ -194,7 +299,7 @@ describe("buildRoomCard", () => {
     expect(view.text).not.toContain("պահպանված է");
   });
 
-  it("switches to a matched layout without invite link, edit or draw buttons", () => {
+  it("switches to a matched layout with anonymous message, wishlist edit and creator delete", () => {
     const card = buildRoomCard({
       room: makeRoom({ status: "matched" }),
       participant: makeParticipant({ telegram_id: 1 }),
@@ -206,7 +311,25 @@ describe("buildRoomCard", () => {
     expect(card.text).toContain("🎲 Այս խաղի զույգերը բաշխված են։");
     expect(card.text).toContain("👥 Մասնակիցներ՝ 3");
     expect(card.text).not.toContain("https://t.me/");
-    expect(callbackData(card.keyboard)).toEqual([`participants_${ROOM_ID}`]);
+    expect(callbackData(card.keyboard)).toEqual([
+      `anon_to_recipient_${ROOM_ID}`,
+      `edit_wishlist_${ROOM_ID}`,
+      `view_room_${ROOM_ID}`,
+      `confirm_delete_room_${ROOM_ID}`,
+    ]);
+
+    const memberCard = buildRoomCard({
+      room: makeRoom({ status: "matched" }),
+      participant: makeParticipant({ telegram_id: 2 }),
+      botUsername: "SecretSantaBot",
+      participantCount: 3,
+      mode: "view",
+    });
+    expect(callbackData(memberCard.keyboard)).toEqual([
+      `anon_to_recipient_${ROOM_ID}`,
+      `edit_wishlist_${ROOM_ID}`,
+      `view_room_${ROOM_ID}`,
+    ]);
   });
 });
 

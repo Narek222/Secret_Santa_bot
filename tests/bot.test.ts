@@ -4,6 +4,7 @@ import { SecretSantaBot } from "@/lib/bot";
 import { DuplicateRoomCodeError } from "@/lib/store";
 import {
   ALERTS,
+  CANCEL_ANON_TEXT,
   CANCEL_BUDGET_TEXT,
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
@@ -40,6 +41,12 @@ const MARIAM: TestUser = { id: 1003, first_name: "Մարիամ", last_name: "Ս�
 const ANI_WISHLIST = "Գիրք ֆանտաստիկա ժանրից և տաք շարֆ";
 const KAREN_WISHLIST = "Խոհանոցային գոգնոց";
 const MARIAM_WISHLIST = "Նոթատետր և գրիչներ";
+
+import type { OutgoingKeyboard } from "@/lib/telegram";
+
+function inlineRows(keyboard: OutgoingKeyboard | undefined) {
+  return keyboard && "inline_keyboard" in keyboard ? keyboard.inline_keyboard : [];
+}
 
 function createBot(): { bot: SecretSantaBot; store: InMemoryBotStore; messenger: FakeMessenger } {
   const store = new InMemoryBotStore();
@@ -101,7 +108,7 @@ function assignmentMessages(messenger: FakeMessenger) {
 }
 
 describe("/start and room creation", () => {
-  it("sends the Armenian welcome with the create-room inline button for a plain /start", async () => {
+  it("sends the Armenian welcome with the persistent main menu for a plain /start", async () => {
     const { bot, messenger, store } = createBot();
 
     await bot.handleUpdate(privateText(ANI, "/start"));
@@ -110,11 +117,15 @@ describe("/start and room creation", () => {
     const message = messenger.sent[0];
     expect(message?.chatId).toBe(ANI.id);
     expect(message?.text).toContain("Բարև, Անի։");
-    expect(message?.text).toContain("Secret Santa");
-    expect(message?.keyboard?.inline_keyboard).toEqual([
-      [{ text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" }],
-      [{ text: "🏠 Իմ խաղերը", callback_data: "my_games" }],
-    ]);
+    expect(message?.text).toContain("SecretSantaArmenia");
+    expect(message?.keyboard).toEqual({
+      keyboard: [
+        [{ text: "🎅 Ստեղծել նոր խաղ" }],
+        [{ text: "🎮 Իմ խաղերը" }, { text: "ℹ️ Ինչպես խաղալ" }],
+      ],
+      resize_keyboard: true,
+      is_persistent: true,
+    });
     expect(store.allRooms()).toHaveLength(0);
   });
 
@@ -124,7 +135,10 @@ describe("/start and room creation", () => {
     await bot.handleUpdate(privateText(ANI, "/start some_promo"));
 
     expect(messenger.sent[0]?.text).toContain("Բարև, Անի։");
-    expect(messenger.sent[0]?.keyboard?.inline_keyboard[0]?.[0]?.callback_data).toBe("create_room");
+    expect(messenger.sent[0]?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
   });
 
   it("creates a room, adds the creator as participant and asks for the budget", async () => {
@@ -322,8 +336,19 @@ describe("deep-link joining", () => {
     expect(card?.text).toContain("✅ Ձեր ցանկությունը պահպանված է։");
     expect(card?.text).toContain(`https://t.me/${BOT_USERNAME}?start=room_${room.code}`);
     expect(keyboardActions(card?.keyboard)).toEqual([
+      expect.stringContaining("https://t.me/share/url?url="),
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `leave_room_${room.id}`,
+      `view_room_${room.id}`,
+    ]);
+    const rows = "inline_keyboard" in (card?.keyboard ?? {})
+      ? (card?.keyboard as { inline_keyboard: Array<Array<{ text: string }>> }).inline_keyboard
+      : [];
+    expect(rows.map((row) => row.map((button) => button.text))).toEqual([
+      ["📤 Կիսվել հղումով"],
+      ["✏️ Փոխել ցանկությունը", "👥 Մասնակիցներ (2)"],
+      ["🚪 Դուրս գալ խաղից", "🔄 Թարմացնել"],
     ]);
 
     // Start editing, then reopen the invite link: edit mode is dropped and the card is shown.
@@ -364,10 +389,7 @@ describe("deep-link joining", () => {
       await bot.handleUpdate(privateText(KAREN, `/start ${payload}`));
       const reply = messenger.lastMessageTo(KAREN.id);
       expect(reply?.text).toContain("Ցավոք, այս հղումով խաղ չի գտնվել։");
-      expect(reply?.keyboard?.inline_keyboard[0]?.[0]).toEqual({
-        text: "🎅 Ստեղծել նոր խաղ",
-        callback_data: "create_room",
-      });
+      expect(keyboardActions(reply?.keyboard)).toEqual(["create_room", "my_games"]);
     }
     expect(store.allParticipants()).toHaveLength(0);
   });
@@ -419,13 +441,14 @@ describe("editing wishlist, participants list and /cancel", () => {
     expect(keyboardActions(card?.keyboard)).toContain(`draw_${room.id}`);
   });
 
-  it("rejects edit requests from non-participants and after the game started", async () => {
+  it("rejects edit requests from non-participants and allows matched participants to update their wishlist", async () => {
     const { bot, store, messenger } = createBot();
     const room = await createRoomAs(bot, store);
     await finishCreatorSetup(bot);
     messenger.clear();
 
-    await bot.handleUpdate(callbackPress(KAREN, `edit_wishlist_${room.id}`));
+    const nonParticipantUpdate = callbackPress(KAREN, `edit_wishlist_${room.id}`);
+    await bot.handleUpdate(nonParticipantUpdate);
     expect(messenger.lastAnswer()).toMatchObject({
       text: ALERTS.NOT_PARTICIPANT,
       showAlert: true,
@@ -433,11 +456,13 @@ describe("editing wishlist, participants list and /cancel", () => {
 
     await store.updateRoom(room.id, { status: "matched" });
     await bot.handleUpdate(callbackPress(ANI, `edit_wishlist_${room.id}`));
-    expect(messenger.lastAnswer()).toMatchObject({
-      text: ALERTS.GAME_ALREADY_STARTED,
-      showAlert: true,
+    expect(await store.getUserState(ANI.id)).toMatchObject({
+      state: "AWAITING_WISHLIST",
+      active_room_id: room.id,
     });
-    expect(await store.getUserState(ANI.id)).toBeNull();
+    const updatedWishlist = "Ջերմ վերմակ";
+    await bot.handleUpdate(privateText(ANI, updatedWishlist));
+    expect((await store.getParticipant(room.id, ANI.id))?.wishlist).toBe(updatedWishlist);
   });
 
   it("shows the participants list with statuses and returns to the card with the back button", async () => {
@@ -467,19 +492,26 @@ describe("editing wishlist, participants list and /cancel", () => {
     expect(card?.text).toContain("🎄 Ձեր խաղի քարտը");
     expect(card?.text).toContain(`https://t.me/${BOT_USERNAME}?start=room_${room.code}`);
     expect(keyboardActions(card?.keyboard)).toEqual([
+      expect.stringContaining("https://t.me/share/url?url="),
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `view_room_${room.id}`,
       `draw_${room.id}`,
+      `manage_users_${room.id}`,
+      `confirm_delete_room_${room.id}`,
     ]);
 
-    // A non-creator sees the same list, but their card has no draw button.
+    // A non-creator sees the same list, but their card has no draw or creator controls.
     await bot.handleUpdate(callbackPress(KAREN, `participants_${room.id}`, { messageId: 777 }));
     expect(messenger.lastEdited()?.text).toContain("1. Անի Պետրոսյան (@ani_p) ✅");
     expect(messenger.lastEdited()?.text).toContain("2. Կարեն Հակոբյան (Դուք) ✅");
     await bot.handleUpdate(callbackPress(KAREN, `back_${room.id}`, { messageId: 777 }));
     expect(keyboardActions(messenger.lastEdited()?.keyboard)).toEqual([
+      expect.stringContaining("https://t.me/share/url?url="),
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `leave_room_${room.id}`,
+      `view_room_${room.id}`,
     ]);
   });
 
@@ -596,7 +628,7 @@ describe("drawing pairs", () => {
       const dm = dms.find((message) => message.chatId === giver.telegram_id);
       expect(recipient).toBeDefined();
       expect(dm?.text).toContain("🎅 Զույգերը բաշխված են։");
-      expect(dm?.text).toContain(`<b>${recipient?.full_name}</b>`);
+      expect(dm?.text).toContain(`<b>${recipient?.full_name}-ին</b>`);
       expect(dm?.text).toContain(`💰 Բյուջե՝ ${BUDGET}`);
       expect(dm?.text).toContain(recipient?.wishlist ?? "");
       if (recipient?.username) {
@@ -610,7 +642,12 @@ describe("drawing pairs", () => {
     const editedCard = messenger.lastEdited();
     expect(editedCard).toMatchObject({ chatId: ANI.id, messageId: 444 });
     expect(editedCard?.text).toContain("🎲 Այս խաղի զույգերը բաշխված են։");
-    expect(keyboardActions(editedCard?.keyboard)).toEqual([`participants_${room.id}`]);
+    expect(keyboardActions(editedCard?.keyboard)).toEqual([
+      `anon_to_recipient_${room.id}`,
+      `edit_wishlist_${room.id}`,
+      `view_room_${room.id}`,
+      `confirm_delete_room_${room.id}`,
+    ]);
 
     const summary = messenger.lastMessageTo(ANI.id);
     expect(summary?.text).toContain("🎉 Զույգերը հաջողությամբ բաշխված են։");
@@ -709,6 +746,223 @@ describe("drawing pairs", () => {
   });
 });
 
+describe("persistent menu, guide and cancel state", () => {
+  it("handles the three bottom-menu shortcuts", async () => {
+    const { bot, store, messenger } = createBot();
+
+    await bot.handleUpdate(privateText(ANI, "ℹ️ Ինչպես խաղալ"));
+    const guide = messenger.lastMessageTo(ANI.id);
+    expect(guide?.text).toContain("Ինչպես խաղալ");
+    expect(guide?.text).toContain("Ստեղծեք խաղ");
+    expect(guide?.text).toContain("Կիսվեք հրավերի հղումով");
+    expect(guide?.text).toContain("Բաժանեք զույգերը");
+    expect(guide?.text).toContain("Անանուն շփում");
+    expect(inlineRows(guide?.keyboard)).toEqual([
+      [{ text: "🎅 Սկսել հիմա", callback_data: "create_room" }],
+    ]);
+
+    messenger.clear();
+    await bot.handleUpdate(privateText(ANI, "🎮 Իմ խաղերը"));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Իմ խաղերը");
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Դուք դեռ ոչ մի խաղի");
+
+    messenger.clear();
+    await bot.handleUpdate(privateText(ANI, "🎅 Ստեղծել նոր խաղ"));
+    expect(store.allRooms()).toHaveLength(1);
+    expect(await store.getUserState(ANI.id)).toMatchObject({ state: "AWAITING_BUDGET" });
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Նշեք նվերի բյուջեն");
+    expect(keyboardActions(messenger.lastMessageTo(ANI.id)?.keyboard)).toEqual(["cancel_state"]);
+  });
+
+  it("attaches cancel_state to budget and wishlist input prompts and returns to the menu", async () => {
+    const { bot, store, messenger } = createBot();
+
+    await bot.handleUpdate(privateText(ANI, "🎅 Ստեղծել նոր խաղ"));
+    const draft = lastRoom(store);
+    expect(keyboardActions(messenger.lastMessageTo(ANI.id)?.keyboard)).toEqual(["cancel_state"]);
+
+    await bot.handleUpdate(callbackPress(ANI, "cancel_state"));
+    expect(await store.getUserState(ANI.id)).toBeNull();
+    expect(await store.getRoomById(draft.id)).toBeNull();
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(CANCEL_BUDGET_TEXT);
+    expect(messenger.lastMessageTo(ANI.id)?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
+
+    messenger.clear();
+    const room = await createRoomAs(bot, store);
+    await bot.handleUpdate(privateText(ANI, BUDGET));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Նվերի ցանկություն");
+    expect(keyboardActions(messenger.lastMessageTo(ANI.id)?.keyboard)).toEqual(["cancel_state"]);
+
+    await bot.handleUpdate(privateText(KAREN, `/start room_${room.code}`));
+    expect(keyboardActions(messenger.lastMessageTo(KAREN.id)?.keyboard)).toEqual(["cancel_state"]);
+    await bot.handleUpdate(callbackPress(KAREN, "cancel_state"));
+    expect(await store.getUserState(KAREN.id)).toBeNull();
+    expect(messenger.lastMessageTo(KAREN.id)?.text).toBe(CANCEL_WISHLIST_TEXT);
+    expect(messenger.lastMessageTo(KAREN.id)?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
+  });
+
+  it("cancels anonymous message input with cancel_state", async () => {
+    const { bot, store, messenger, room } = await setupThreeParticipantRoom();
+    await bot.handleUpdate(callbackPress(ANI, `draw_${room.id}`));
+    messenger.clear();
+
+    await bot.handleUpdate(callbackPress(KAREN, `anon_to_recipient_${room.id}`));
+    expect(messenger.lastMessageTo(KAREN.id)?.text).toContain("Անանուն հաղորդագրություն ստացողին");
+    expect(keyboardActions(messenger.lastMessageTo(KAREN.id)?.keyboard)).toEqual(["cancel_state"]);
+
+    await bot.handleUpdate(callbackPress(KAREN, "cancel_state"));
+    expect(await store.getUserState(KAREN.id)).toBeNull();
+    expect(messenger.lastMessageTo(KAREN.id)?.text).toBe(CANCEL_ANON_TEXT);
+    expect(messenger.lastMessageTo(KAREN.id)?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
+  });
+});
+
+describe("room management", () => {
+  it("lets the creator remove a waiting participant, notifies them and refreshes the list", async () => {
+    const { bot, store, messenger, room } = await setupThreeParticipantRoom();
+    await store.setUserState(KAREN.id, "AWAITING_WISHLIST", room.id);
+    messenger.clear();
+
+    await bot.handleUpdate(callbackPress(ANI, `manage_users_${room.id}`, { messageId: 300 }));
+    expect(messenger.lastEdited()).toMatchObject({ chatId: ANI.id, messageId: 300 });
+    expect(inlineRows(messenger.lastEdited()?.keyboard)).toEqual([
+      [{ text: "❌ Հեռացնել՝ Կարեն Հակոբյան", callback_data: `kick_${room.id}_${KAREN.id}` }],
+      [{ text: "❌ Հեռացնել՝ Մարիամ Սարգսյան", callback_data: `kick_${room.id}_${MARIAM.id}` }],
+    ]);
+
+    // A non-creator cannot remove participants.
+    await bot.handleUpdate(callbackPress(KAREN, `kick_${room.id}_${MARIAM.id}`, { messageId: 301 }));
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.ONLY_CREATOR_CAN_MANAGE,
+      showAlert: true,
+    });
+    expect(await store.getParticipant(room.id, MARIAM.id)).not.toBeNull();
+
+    messenger.clear();
+    const kickUpdate = callbackPress(ANI, `kick_${room.id}_${KAREN.id}`, { messageId: 300 });
+    await bot.handleUpdate(kickUpdate);
+
+    expect(await store.getParticipant(room.id, KAREN.id)).toBeNull();
+    expect(await store.getUserState(KAREN.id)).toBeNull();
+    expect(messenger.lastMessageTo(KAREN.id)?.text).toBe(
+      `ℹ️ Դուք հեռացվել եք <b>#${room.code}</b> Գաղտնի Սանտա խաղից կազմակերպչի կողմից։`,
+    );
+    const refreshed = messenger.lastEdited();
+    expect(refreshed).toMatchObject({ chatId: ANI.id, messageId: 300 });
+    expect(inlineRows(refreshed?.keyboard)).toEqual([
+      [{ text: "❌ Հեռացնել՝ Մարիամ Սարգսյան", callback_data: `kick_${room.id}_${MARIAM.id}` }],
+    ]);
+    expect(messenger.lastAnswer()).toEqual({
+      callbackQueryId: callbackIdOf(kickUpdate),
+      text: ALERTS.PARTICIPANT_REMOVED,
+    });
+    expect(messenger.messagesTo(ANI.id)).toHaveLength(0);
+  });
+
+  it("confirms and deletes a room, notifying every other participant", async () => {
+    const { bot, store, messenger, room } = await setupThreeParticipantRoom();
+    await store.setUserState(KAREN.id, "AWAITING_ANON_MSG_TO_RECIPIENT", room.id, MARIAM.id);
+    messenger.clear();
+
+    await bot.handleUpdate(callbackPress(ANI, `confirm_delete_room_${room.id}`, { messageId: 400 }));
+    const confirm = messenger.lastEdited();
+    expect(confirm).toMatchObject({ chatId: ANI.id, messageId: 400 });
+    expect(confirm?.text).toBe(
+      `⚠️ Վստա՞հ եք, որ ցանկանում եք ընդմիշտ ջնջել <b>#${room.code}</b> խաղը։ Բոլոր տվյալները կջնջվեն։`,
+    );
+    expect(inlineRows(confirm?.keyboard)).toEqual([
+      [
+        { text: "✅ Այո, ջնջել", callback_data: `delete_room_${room.id}` },
+        { text: "🔙 Չեղարկել", callback_data: `view_room_${room.id}` },
+      ],
+    ]);
+
+    // Non-creators cannot confirm or perform deletion.
+    await bot.handleUpdate(callbackPress(KAREN, `confirm_delete_room_${room.id}`));
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.ONLY_CREATOR_CAN_DELETE,
+      showAlert: true,
+    });
+    await bot.handleUpdate(callbackPress(KAREN, `delete_room_${room.id}`));
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.ONLY_CREATOR_CAN_DELETE,
+      showAlert: true,
+    });
+    expect(await store.getRoomById(room.id)).not.toBeNull();
+
+    messenger.clear();
+    const deleteUpdate = callbackPress(ANI, `delete_room_${room.id}`, { messageId: 400 });
+    await bot.handleUpdate(deleteUpdate);
+
+    expect(await store.getRoomById(room.id)).toBeNull();
+    expect(store.allParticipants()).toHaveLength(0);
+    expect(store.allStates()).toHaveLength(0);
+    for (const member of [KAREN, MARIAM]) {
+      expect(messenger.lastMessageTo(member.id)?.text).toBe(
+        `ℹ️ <b>#${room.code}</b> Գաղտնի Սանտա խաղը ջնջվել է կազմակերպչի կողմից։`,
+      );
+    }
+    expect(messenger.messagesTo(ANI.id)).toHaveLength(0);
+    const result = messenger.lastEdited();
+    expect(result).toMatchObject({
+      chatId: ANI.id,
+      messageId: 400,
+      text: "✅ Խաղը հաջողությամբ ջնջվեց։",
+    });
+    expect(inlineRows(result?.keyboard)).toEqual([
+      [{ text: "🎮 Իմ խաղերը", callback_data: "my_games" }],
+    ]);
+    expect(messenger.lastAnswer()).toEqual({ callbackQueryId: callbackIdOf(deleteUpdate) });
+  });
+
+  it("lets a non-creator leave a waiting room but blocks the creator and matched rooms", async () => {
+    const { bot, store, messenger, room } = await setupThreeParticipantRoom();
+    await store.setUserState(KAREN.id, "AWAITING_WISHLIST", room.id);
+    messenger.clear();
+
+    const creatorLeave = callbackPress(ANI, `leave_room_${room.id}`);
+    await bot.handleUpdate(creatorLeave);
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.CANNOT_LEAVE_AS_CREATOR,
+      showAlert: true,
+    });
+    expect(await store.getParticipant(room.id, ANI.id)).not.toBeNull();
+
+    const leaveUpdate = callbackPress(KAREN, `leave_room_${room.id}`, { messageId: 500 });
+    await bot.handleUpdate(leaveUpdate);
+    expect(await store.getParticipant(room.id, KAREN.id)).toBeNull();
+    expect(await store.getUserState(KAREN.id)).toBeNull();
+    expect(messenger.lastAnswer()).toEqual({
+      callbackQueryId: callbackIdOf(leaveUpdate),
+      text: ALERTS.LEFT_ROOM,
+    });
+    const card = messenger.lastEdited();
+    expect(card).toMatchObject({ chatId: KAREN.id, messageId: 500 });
+    expect(card?.text).toContain(room.code);
+    expect(inlineRows(card?.keyboard)).toEqual([
+      [{ text: "🎮 Իմ խաղերը", callback_data: "my_games" }],
+    ]);
+
+    await store.updateRoom(room.id, { status: "matched" });
+    const matchedLeave = callbackPress(MARIAM, `leave_room_${room.id}`);
+    await bot.handleUpdate(matchedLeave);
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.LEAVE_ONLY_WHILE_WAITING,
+      showAlert: true,
+    });
+    expect(await store.getParticipant(room.id, MARIAM.id)).not.toBeNull();
+  });
+});
+
 describe("group chats and unsupported input", () => {
   it("points group members to the private chat instead of running the game in the group", async () => {
     const GROUP_ID = -100555;
@@ -716,15 +970,15 @@ describe("group chats and unsupported input", () => {
 
     await bot.handleUpdate(groupText(ANI, GROUP_ID, "/start"));
     expect(messenger.lastMessageTo(GROUP_ID)?.text).toContain("աշխատում է անձնական զրույցում");
-    expect(messenger.lastMessageTo(GROUP_ID)?.keyboard?.inline_keyboard).toEqual([
-      [{ text: "🎅 Բացել բոտը", url: `https://t.me/${BOT_USERNAME}` }],
+    expect(keyboardActions(messenger.lastMessageTo(GROUP_ID)?.keyboard)).toEqual([
+      `https://t.me/${BOT_USERNAME}`,
     ]);
 
     messenger.clear();
     await bot.handleUpdate(groupText(KAREN, GROUP_ID, "/start room_K7M2QX"));
     expect(messenger.lastMessageTo(GROUP_ID)?.text).toContain("միանալու համար սեղմեք ներքևի կոճակը");
-    expect(messenger.lastMessageTo(GROUP_ID)?.keyboard?.inline_keyboard).toEqual([
-      [{ text: "🎁 Միանալ խաղին", url: `https://t.me/${BOT_USERNAME}?start=room_K7M2QX` }],
+    expect(keyboardActions(messenger.lastMessageTo(GROUP_ID)?.keyboard)).toEqual([
+      `https://t.me/${BOT_USERNAME}?start=room_K7M2QX`,
     ]);
 
     // Other group chatter and commands for other bots are ignored.
@@ -767,7 +1021,10 @@ describe("group chats and unsupported input", () => {
     await bot.handleUpdate(privateText(ANI, "պարզապես տեքստ"));
     const fallback = messenger.lastMessageTo(ANI.id);
     expect(fallback?.text).toContain("չհասկացա Ձեր հաղորդագրությունը");
-    expect(fallback?.keyboard?.inline_keyboard[0]?.[0]?.callback_data).toBe("create_room");
+    expect(fallback?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
 
     await bot.handleUpdate(privateText(ANI, "/start@AnotherBot"));
     await bot.handleUpdate(callbackPress(ANI, "totally_unknown"));

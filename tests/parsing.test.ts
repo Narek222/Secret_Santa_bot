@@ -78,6 +78,38 @@ describe("parseCallbackData", () => {
       roomId: ROOM_ID,
     });
     expect(parseCallbackData(`back_${ROOM_ID}`)).toEqual({ type: "back", roomId: ROOM_ID });
+    expect(parseCallbackData(`view_room_${ROOM_ID}`)).toEqual({
+      type: "view_room",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`manage_users_${ROOM_ID}`)).toEqual({
+      type: "manage_users",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`kick_${ROOM_ID}_12345`)).toEqual({
+      type: "remove_participant",
+      roomId: ROOM_ID,
+      telegramId: 12345,
+    });
+    expect(parseCallbackData(`rmuser_${ROOM_ID}_12345`)).toEqual({
+      type: "remove_participant",
+      roomId: ROOM_ID,
+      telegramId: 12345,
+    });
+    expect(parseCallbackData(`confirm_delete_room_${ROOM_ID}`)).toEqual({
+      type: "confirm_delete_room",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`delete_room_${ROOM_ID}`)).toEqual({
+      type: "delete_room",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`leave_room_${ROOM_ID}`)).toEqual({
+      type: "leave_room",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData("cancel_state")).toEqual({ type: "cancel_state" });
+    expect(parseCallbackData("cancel_anon")).toEqual({ type: "cancel_anon" });
   });
 
   it("rejects unknown actions and malformed room ids", () => {
@@ -95,6 +127,12 @@ describe("parseCallbackData", () => {
       `edit_wishlist_${ROOM_ID}`,
       `participants_${ROOM_ID}`,
       `back_${ROOM_ID}`,
+      `view_room_${ROOM_ID}`,
+      `manage_users_${ROOM_ID}`,
+      `kick_${ROOM_ID}_1234567890`,
+      `confirm_delete_room_${ROOM_ID}`,
+      `delete_room_${ROOM_ID}`,
+      `leave_room_${ROOM_ID}`,
     ];
     for (const payload of payloads) {
       expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(64);

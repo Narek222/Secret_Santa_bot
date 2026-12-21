@@ -1,16 +1,16 @@
-import type { InlineKeyboardMarkup, Messenger } from "@/lib/telegram";
+import type { OutgoingKeyboard, Messenger } from "@/lib/telegram";
 
 export interface SentMessage {
   chatId: number;
   text: string;
-  keyboard?: InlineKeyboardMarkup;
+  keyboard?: OutgoingKeyboard;
 }
 
 export interface EditedMessage {
   chatId: number;
   messageId: number;
   text: string;
-  keyboard?: InlineKeyboardMarkup;
+  keyboard?: OutgoingKeyboard;
 }
 
 export interface CallbackAnswer {
@@ -28,7 +28,7 @@ export class FakeMessenger implements Messenger {
   /** Private chats that reject messages (simulates a user who blocked the bot). */
   readonly failingChatIds = new Set<number>();
 
-  async sendMessage(chatId: number, text: string, keyboard?: InlineKeyboardMarkup): Promise<void> {
+  async sendMessage(chatId: number, text: string, keyboard?: OutgoingKeyboard): Promise<void> {
     if (this.failingChatIds.has(chatId)) {
       throw new Error(`sendMessage failed for chat ${chatId}`);
     }
@@ -39,7 +39,7 @@ export class FakeMessenger implements Messenger {
     chatId: number,
     messageId: number,
     text: string,
-    keyboard?: InlineKeyboardMarkup,
+    keyboard?: OutgoingKeyboard,
   ): Promise<void> {
     this.edited.push({ chatId, messageId, text, ...(keyboard ? { keyboard } : {}) });
   }

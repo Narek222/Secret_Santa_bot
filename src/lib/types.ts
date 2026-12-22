@@ -14,7 +14,9 @@ export type UserStateName =
   | "AWAITING_WISHLIST"
   | "AWAITING_ANTI_WISHLIST"
   | "AWAITING_ANON_MSG_TO_RECIPIENT"
-  | "AWAITING_ANON_MSG_TO_SANTA";
+  | "AWAITING_ANON_MSG_TO_SANTA"
+  | "AWAITING_FEEDBACK"
+  | "AWAITING_ADMIN_REPLY";
 
 export interface Room {
   id: string;
@@ -43,9 +45,24 @@ export interface UserState {
   telegram_id: number;
   state: UserStateName | null;
   active_room_id: string | null;
-  /** Telegram ID of the user currently receiving an anonymous message (if any). */
+  /** Telegram ID of the user currently receiving an anonymous message or admin reply (if any). */
   target_user_id: number | null;
+  /** Feedback message the admin is currently replying to (if any). */
+  active_feedback_id: string | null;
   updated_at: string;
+}
+
+export type FeedbackStatus = "open" | "replied";
+
+export interface FeedbackMessage {
+  id: string;
+  sender_telegram_id: number;
+  sender_name: string;
+  sender_username: string | null;
+  message: string;
+  admin_reply: string | null;
+  status: FeedbackStatus;
+  created_at: string;
 }
 
 /**

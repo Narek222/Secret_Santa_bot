@@ -4,10 +4,12 @@ import {
   DuplicateRoomCodeError,
   type AssignmentUpdate,
   type BotStore,
+  type CreateFeedbackInput,
   type CreateRoomInput,
   type NewParticipantInput,
 } from "@/lib/store";
 import type {
+  FeedbackMessage,
   GiftStatus,
   Participant,
   Room,
@@ -31,6 +33,7 @@ export class InMemoryBotStore implements BotStore {
   private readonly participants = new Map<string, Participant>();
   private readonly states = new Map<number, UserState>();
   private readonly exclusions = new Map<string, RoomExclusion>();
+  private readonly feedback = new Map<string, FeedbackMessage>();
 
   // ---- failure injection hooks for tests -----------------------------------
   /** Number of upcoming createRoom calls that should fail. */
@@ -55,6 +58,10 @@ export class InMemoryBotStore implements BotStore {
 
   allExclusions(): RoomExclusion[] {
     return [...this.exclusions.values()];
+  }
+
+  allFeedback(): FeedbackMessage[] {
+    return [...this.feedback.values()];
   }
 
   // ---- rooms ---------------------------------------------------------------
@@ -130,7 +137,12 @@ export class InMemoryBotStore implements BotStore {
     for (const [telegramId, state] of this.states) {
       if (state.active_room_id === roomId) {
         // Mirrors ON DELETE SET NULL of user_states.active_room_id.
-        this.states.set(telegramId, { ...state, active_room_id: null, target_user_id: null });
+        this.states.set(telegramId, {
+          ...state,
+          active_room_id: null,
+          target_user_id: null,
+          active_feedback_id: null,
+        });
       }
     }
   }
@@ -300,6 +312,44 @@ export class InMemoryBotStore implements BotStore {
     }
   }
 
+  // ---- feedback -------------------------------------------------------------
+
+  async createFeedback({
+    senderTelegramId,
+    senderName,
+    senderUsername,
+    message,
+  }: CreateFeedbackInput): Promise<FeedbackMessage> {
+    const feedback: FeedbackMessage = {
+      id: randomUUID(),
+      sender_telegram_id: senderTelegramId,
+      sender_name: senderName,
+      sender_username: senderUsername,
+      message,
+      admin_reply: null,
+      status: "open",
+      created_at: new Date().toISOString(),
+    };
+    this.feedback.set(feedback.id, feedback);
+    return { ...feedback };
+  }
+
+  async getFeedbackById(feedbackId: string): Promise<FeedbackMessage | null> {
+    const feedback = this.feedback.get(feedbackId);
+    return feedback ? { ...feedback } : null;
+  }
+
+  async updateFeedbackReply(feedbackId: string, adminReply: string): Promise<void> {
+    const feedback = this.feedback.get(feedbackId);
+    if (feedback) {
+      this.feedback.set(feedbackId, {
+        ...feedback,
+        admin_reply: adminReply,
+        status: "replied",
+      });
+    }
+  }
+
   // ---- conversation state --------------------------------------------------
   async getUserState(telegramId: number): Promise<UserState | null> {
     const state = this.states.get(telegramId);
@@ -311,6 +361,7 @@ export class InMemoryBotStore implements BotStore {
     state: UserStateName | null,
     activeRoomId: string | null,
     targetUserId: number | null = null,
+    activeFeedbackId: string | null = null,
   ): Promise<void> {
     if (state === null) {
       this.states.delete(telegramId);
@@ -321,6 +372,7 @@ export class InMemoryBotStore implements BotStore {
       state,
       active_room_id: activeRoomId,
       target_user_id: targetUserId,
+      active_feedback_id: activeFeedbackId,
       updated_at: new Date().toISOString(),
     });
   }

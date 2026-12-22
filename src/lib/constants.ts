@@ -23,6 +23,13 @@ export const EVENT_DATE_MAX_LENGTH = 50;
 /** Maximum length of the user text forwarded in an anonymous message. */
 export const ANON_MESSAGE_MAX_LENGTH = 1000;
 
+/** Length of a user feedback message sent to the admin. */
+export const FEEDBACK_MESSAGE_MIN_LENGTH = 5;
+export const FEEDBACK_MESSAGE_MAX_LENGTH = 1500;
+
+/** Maximum length of an admin reply sent to a user. */
+export const ADMIN_REPLY_MAX_LENGTH = 1500;
+
 /** Minimum number of participants required to draw pairs. */
 export const MIN_PARTICIPANTS_TO_DRAW = 3;
 
@@ -65,6 +72,8 @@ export const CALLBACK = {
   CANCEL_ANON: "cancel_anon",
   QR_INVITE_PREFIX: "qr_invite_",
   DELETE_MSG: "delete_msg",
+  START_FEEDBACK: "start_feedback",
+  REPLY_FEEDBACK_PREFIX: "reply_feedback_",
 } as const;
 
 /** Deep-link payload prefix used in https://t.me/<bot>?start=room_<CODE>. */

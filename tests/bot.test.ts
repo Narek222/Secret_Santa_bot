@@ -124,8 +124,8 @@ describe("/start and room creation", () => {
     expect(message?.text).toContain("SecretSantaArmenia");
     expect(message?.keyboard).toEqual({
       keyboard: [
-        [{ text: "🎅 Ստեղծել նոր խաղ" }],
-        [{ text: "🎮 Իմ խաղերը" }, { text: "ℹ️ Ինչպես խաղալ" }],
+        [{ text: "🎅 Ստեղծել նոր խաղ" }, { text: "🎮 Իմ խաղերը" }],
+        [{ text: "ℹ️ Ինչպես խաղալ" }, { text: "💬 Հարցեր և առաջարկներ" }],
       ],
       resize_keyboard: true,
       is_persistent: true,

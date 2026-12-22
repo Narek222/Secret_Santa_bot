@@ -26,6 +26,7 @@ import type {
   ReplyKeyboardMarkup,
 } from "./telegram";
 import type {
+  FeedbackMessage,
   GiftStatus,
   Participant,
   QuickQuestionTopic,
@@ -77,6 +78,9 @@ export const BUTTONS = {
   CANCEL_DELETE: "🔙 Չեղարկել",
   START_NOW: "🎅 Սկսել հիմա",
   DELETE_MSG: "🗑 Փակել",
+  FEEDBACK: "💬 Հարցեր և առաջարկներ",
+  REPLY_TO_USER: "↩️ Պատասխանել օգտատիրոջը",
+  FEEDBACK_WRITE_AGAIN: "💬 Գրել նորից",
 } as const;
 
 const SHARE_TEXT = "Միացիր մեր Գաղտնի Սանտա խաղին 🎅🎁";
@@ -123,6 +127,8 @@ export const ALERTS = {
   EXCLUSION_REMOVED: "✅ Բացառությունը հեռացվեց",
   EXCLUSION_NOT_FOUND: "Բացառությունը չի գտնվել։",
   CANNOT_EXCLUDE_SELF: "Չեք կարող մասնակցին իր հետ բացառել։",
+  ONLY_ADMIN_CAN_REPLY: "Միայն ադմինիստրատորը կարող է պատասխանել այս հաղորդագրությանը։",
+  FEEDBACK_NOT_FOUND: "Հարցումը չի գտնվել։",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -172,6 +178,26 @@ export const CANCEL_ANTI_WISHLIST_TEXT =
 
 export const QUICK_QUESTION_SENT_TEXT =
   "✅ Ձեր անանուն հարցն ուղարկված է ստացողին։";
+
+export const FEEDBACK_PROMPT_TEXT =
+  "💬 <b>Հարցեր և առաջարկներ</b>\n\nՈւնե՞ք հարց բոտի վերաբերյալ, առաջարկ նոր ֆունկցիայի համար, կամ ցանկանո՞ւմ եք պատվիրել նմանատիպ Telegram բոտ կամ վեբ կայք Ձեր բիզնեսի համար։\n\nԳրեք Ձեր հաղորդագրությունը ստորև․";
+
+export const FEEDBACK_SENT_TEXT =
+  "✅ <b>Շնորհակալություն։</b> Ձեր հաղորդագրությունը հաջողությամբ ուղարկվել է ադմինիստրատորին։ Մենք շուտով կպատասխանենք Ձեզ այստեղ։";
+
+export const FEEDBACK_REPLY_SENT_TEXT = "✅ Պատասխանը հաջողությամբ ուղարկվեց։";
+
+export const FEEDBACK_REPLY_FAILED_TEXT =
+  "😔 Չհաջողվեց ուղարկել պատասխանը օգտատիրոջը։ Հնարավոր է՝ նա արգելափակել է բոտին։";
+
+export const CANCEL_FEEDBACK_TEXT =
+  "❌ Հաղորդագրության ուղարկումը չեղարկված է։";
+
+export const CANCEL_ADMIN_REPLY_TEXT =
+  "❌ Պատասխանի ուղարկումը չեղարկված է։";
+
+export const FEEDBACK_CONTEXT_LOST_TEXT =
+  "😔 Ինչ-որ բան շփոթվեց, և չհաջողվեց գտնել հաղորդագրությունը։ Փորձեք նորից։";
 
 export const GAME_NOT_READY_TEXT =
   "⏳ Այս խաղը դեռ պատրաստ չէ․ ստեղծողը դեռ չի նշել նվերի բյուջեն։ Փորձեք մի փոքր ուշ։";
@@ -257,8 +283,8 @@ export const HELP_TEXT = [
 export function buildMainMenuKeyboard(): ReplyKeyboardMarkup {
   return {
     keyboard: [
-      [{ text: BUTTONS.CREATE_ROOM }],
-      [{ text: BUTTONS.MY_GAMES }, { text: BUTTONS.HOW_TO_PLAY }],
+      [{ text: BUTTONS.CREATE_ROOM }, { text: BUTTONS.MY_GAMES }],
+      [{ text: BUTTONS.HOW_TO_PLAY }, { text: BUTTONS.FEEDBACK }],
     ],
     resize_keyboard: true,
     is_persistent: true,
@@ -1526,6 +1552,64 @@ export function buildCancelStateKeyboard(): InlineKeyboardMarkup {
 /** Backwards-compatible alias for the anonymous-message cancel keyboard. */
 export function buildCancelAnonKeyboard(): InlineKeyboardMarkup {
   return buildCancelStateKeyboard();
+}
+
+// ---------------------------------------------------------------------------
+// Questions & suggestions (user feedback -> admin)
+// ---------------------------------------------------------------------------
+
+/** Notification sent to the admin for every new feedback message. */
+export function buildFeedbackAdminNotification(feedback: FeedbackMessage): string {
+  const senderName = escapeHtml(feedback.sender_name.trim() || "Օգտատեր");
+  const username = normalizeUsername(feedback.sender_username);
+  return [
+    "📩 <b>Նոր հարց / առաջարկ բոտից</b>",
+    "",
+    `👤 <b>Օգտատեր՝</b> ${senderName} (${
+      username ? `@${escapeHtml(username)}` : "առանց username"
+    })`,
+    `🆔 <code>${feedback.sender_telegram_id}</code>`,
+    "",
+    `<blockquote>${escapeHtml(feedback.message)}</blockquote>`,
+  ].join("\n");
+}
+
+/** Inline keyboard attached to the admin's feedback notification. */
+export function buildFeedbackAdminKeyboard(feedbackId: string): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: BUTTONS.REPLY_TO_USER,
+          callback_data: `${CALLBACK.REPLY_FEEDBACK_PREFIX}${feedbackId}`,
+        },
+      ],
+    ],
+  };
+}
+
+/** Prompt shown to the admin while typing a reply to a user. */
+export function buildAdminReplyPrompt(senderName: string): string {
+  const name = escapeHtml(senderName.trim() || "Օգտատեր");
+  return `✍️ Գրեք Ձեր պատասխանը <b>${name}</b>-ին․`;
+}
+
+/** Reply message delivered to the user from the admin. */
+export function buildAdminReplyToUserText(reply: string): string {
+  return [
+    "👨‍💻 <b>Պատասխան ադմինիստրատորից․</b>",
+    "",
+    `<blockquote>${escapeHtml(reply)}</blockquote>`,
+  ].join("\n");
+}
+
+/** Inline keyboard attached to the admin's reply, allowing the user to write again. */
+export function buildFeedbackWriteAgainKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [{ text: BUTTONS.FEEDBACK_WRITE_AGAIN, callback_data: CALLBACK.START_FEEDBACK }],
+    ],
+  };
 }
 
 // ---------------------------------------------------------------------------

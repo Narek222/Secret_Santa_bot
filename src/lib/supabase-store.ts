@@ -4,10 +4,12 @@ import {
   DuplicateRoomCodeError,
   type AssignmentUpdate,
   type BotStore,
+  type CreateFeedbackInput,
   type CreateRoomInput,
   type NewParticipantInput,
 } from "./store";
 import type {
+  FeedbackMessage,
   GiftStatus,
   Participant,
   Room,
@@ -365,6 +367,55 @@ export class SupabaseBotStore implements BotStore {
     }
   }
 
+  // ---- feedback -------------------------------------------------------------
+
+  async createFeedback({
+    senderTelegramId,
+    senderName,
+    senderUsername,
+    message,
+  }: CreateFeedbackInput): Promise<FeedbackMessage> {
+    const { data, error } = await this.db
+      .from("feedback_messages")
+      .insert({
+        sender_telegram_id: senderTelegramId,
+        sender_name: senderName,
+        sender_username: senderUsername,
+        message,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      fail("createFeedback", error);
+    }
+    if (!data) {
+      fail("createFeedback", null);
+    }
+    return data as FeedbackMessage;
+  }
+
+  async getFeedbackById(feedbackId: string): Promise<FeedbackMessage | null> {
+    const { data, error } = await this.db
+      .from("feedback_messages")
+      .select("*")
+      .eq("id", feedbackId)
+      .maybeSingle();
+    if (error) {
+      fail("getFeedbackById", error);
+    }
+    return (data as FeedbackMessage | null) ?? null;
+  }
+
+  async updateFeedbackReply(feedbackId: string, adminReply: string): Promise<void> {
+    const { error } = await this.db
+      .from("feedback_messages")
+      .update({ admin_reply: adminReply, status: "replied" })
+      .eq("id", feedbackId);
+    if (error) {
+      fail("updateFeedbackReply", error);
+    }
+  }
+
   // ---- conversation state --------------------------------------------------
 
   async getUserState(telegramId: number): Promise<UserState | null> {
@@ -384,6 +435,7 @@ export class SupabaseBotStore implements BotStore {
     state: UserStateName | null,
     activeRoomId: string | null,
     targetUserId: number | null = null,
+    activeFeedbackId: string | null = null,
   ): Promise<void> {
     if (state === null) {
       const { error } = await this.db.from("user_states").delete().eq("telegram_id", telegramId);
@@ -399,6 +451,7 @@ export class SupabaseBotStore implements BotStore {
         state,
         active_room_id: activeRoomId,
         target_user_id: targetUserId,
+        active_feedback_id: activeFeedbackId,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "telegram_id" },

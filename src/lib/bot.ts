@@ -33,6 +33,8 @@ import {
   buildAddExclusionStep1Prompt,
   buildAddExclusionStep2Keyboard,
   buildAddExclusionStep2Prompt,
+  buildAdminReplyPrompt,
+  buildAdminReplyToUserText,
   buildAfterDeleteKeyboard,
   buildAnonToRecipientKeyboard,
   buildAssignmentMessage,
@@ -49,6 +51,9 @@ import {
   buildEventDatePrompt,
   buildExclusionsDashboard,
   buildFallbackText,
+  buildFeedbackAdminKeyboard,
+  buildFeedbackAdminNotification,
+  buildFeedbackWriteAgainKeyboard,
   buildGameAlreadyStartedText,
   buildGiftReadyNotification,
   buildHowToPlayKeyboard,
@@ -83,13 +88,20 @@ import {
   buildWelcomeText,
   buildWishlistPromptAfterBudget,
   buildWriteAgainKeyboard,
+  CANCEL_ADMIN_REPLY_TEXT,
   CANCEL_ANON_TEXT,
   CANCEL_ANTI_WISHLIST_TEXT,
   CANCEL_BUDGET_TEXT,
   CANCEL_EVENT_DATE_TEXT,
+  CANCEL_FEEDBACK_TEXT,
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
   DRAW_FAILED_ROLLBACK_TEXT,
+  FEEDBACK_CONTEXT_LOST_TEXT,
+  FEEDBACK_PROMPT_TEXT,
+  FEEDBACK_REPLY_FAILED_TEXT,
+  FEEDBACK_REPLY_SENT_TEXT,
+  FEEDBACK_SENT_TEXT,
   GAME_NOT_READY_TEXT,
   GENERIC_ERROR_TEXT,
   GROUP_JOIN_HINT_TEXT,
@@ -115,13 +127,17 @@ import {
 } from "./parsing";
 import { DuplicateRoomCodeError, type BotStore } from "./store";
 import {
+  ADMIN_REPLY_VALIDATION_ERROR,
   ANON_MESSAGE_VALIDATION_ERROR,
   BUDGET_VALIDATION_ERROR,
   EVENT_DATE_VALIDATION_ERROR,
+  FEEDBACK_VALIDATION_ERROR,
   WISHLIST_VALIDATION_ERROR,
+  validateAdminReply,
   validateAnonMessage,
   validateBudget,
   validateEventDate,
+  validateFeedbackMessage,
   validateWishlistText,
 } from "./validators";
 import type {
@@ -166,6 +182,16 @@ function hasText(value: string | null | undefined): value is string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Reads the numeric Telegram ID of the bot admin from the environment, if configured. */
+function resolveAdminTelegramId(): number | null {
+  const raw = process.env.ADMIN_TELEGRAM_ID?.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return null;
+  }
+  const adminId = Number(raw);
+  return Number.isSafeInteger(adminId) && adminId > 0 ? adminId : null;
 }
 
 export class SecretSantaBot {
@@ -499,6 +525,10 @@ export class SecretSantaBot {
       await this.messenger.sendMessage(chatId, buildHowToPlayText(), buildHowToPlayKeyboard());
       return;
     }
+    if (shortcut === BUTTONS.FEEDBACK) {
+      await this.handleStartFeedback(user, chatId);
+      return;
+    }
 
     const state = await this.store.getUserState(user.id);
 
@@ -525,6 +555,12 @@ export class SecretSantaBot {
         return;
       case "AWAITING_ANON_MSG_TO_SANTA":
         await this.handleAnonToSantaInput(user, chatId, state, text);
+        return;
+      case "AWAITING_FEEDBACK":
+        await this.handleFeedbackInput(user, chatId, text);
+        return;
+      case "AWAITING_ADMIN_REPLY":
+        await this.handleAdminReplyInput(user, chatId, state, text);
         return;
       default:
         // Unknown/legacy state: clear it and fall back to the hint.
@@ -915,6 +951,16 @@ export class SecretSantaBot {
       return;
     }
 
+    if (state.state === "AWAITING_FEEDBACK") {
+      await this.messenger.sendMessage(chatId, CANCEL_FEEDBACK_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    if (state.state === "AWAITING_ADMIN_REPLY") {
+      await this.messenger.sendMessage(chatId, CANCEL_ADMIN_REPLY_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
     if (
       state.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
       state.state === "AWAITING_ANON_MSG_TO_SANTA"
@@ -1081,6 +1127,13 @@ export class SecretSantaBot {
         return;
       case "delete_msg":
         await this.handleDeleteMessage(cbq, chat.id, message.message_id);
+        return;
+      case "start_feedback":
+        await this.messenger.answerCallbackQuery(cbq.id);
+        await this.handleStartFeedback(from, chat.id);
+        return;
+      case "reply_feedback":
+        await this.handleReplyFeedback(cbq, from, chat.id, action.feedbackId);
         return;
       default:
         await this.messenger.answerCallbackQuery(cbq.id, {
@@ -2208,6 +2261,142 @@ export class SecretSantaBot {
 
     await this.store.setUserState(user.id, null, null);
     await this.messenger.sendMessage(chatId, ANON_SENT_TO_SANTA_TEXT);
+  }
+
+  // -------------------------------------------------------------------------
+  // Questions & suggestions (user feedback -> admin reply)
+  // -------------------------------------------------------------------------
+
+  private async handleStartFeedback(user: TelegramUser, chatId: number): Promise<void> {
+    await this.store.setUserState(user.id, "AWAITING_FEEDBACK", null);
+    await this.messenger.sendMessage(chatId, FEEDBACK_PROMPT_TEXT, buildCancelStateKeyboard());
+  }
+
+  private async handleFeedbackInput(
+    user: TelegramUser,
+    chatId: number,
+    text: string,
+  ): Promise<void> {
+    const validation = validateFeedbackMessage(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? FEEDBACK_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
+      return;
+    }
+
+    const feedback = await this.store.createFeedback({
+      senderTelegramId: user.id,
+      senderName: buildFullName(user),
+      senderUsername: normalizeUsername(user.username),
+      message: validation.normalized,
+    });
+    await this.store.setUserState(user.id, null, null);
+    await this.messenger.sendMessage(chatId, FEEDBACK_SENT_TEXT);
+
+    const adminId = resolveAdminTelegramId();
+    if (adminId !== null) {
+      try {
+        await this.messenger.sendMessage(
+          adminId,
+          buildFeedbackAdminNotification(feedback),
+          buildFeedbackAdminKeyboard(feedback.id),
+        );
+      } catch (error) {
+        logger.warn("Failed to forward feedback to the admin", {
+          feedbackId: feedback.id,
+          adminTelegramId: adminId,
+          reason: errorMessage(error),
+        });
+      }
+    }
+  }
+
+  private async handleReplyFeedback(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    feedbackId: string,
+  ): Promise<void> {
+    const adminId = resolveAdminTelegramId();
+    if (adminId === null || from.id !== adminId) {
+      await this.alert(cbq, ALERTS.ONLY_ADMIN_CAN_REPLY);
+      return;
+    }
+
+    const feedback = await this.store.getFeedbackById(feedbackId);
+    if (!feedback) {
+      await this.alert(cbq, ALERTS.FEEDBACK_NOT_FOUND);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.setUserState(
+      from.id,
+      "AWAITING_ADMIN_REPLY",
+      null,
+      feedback.sender_telegram_id,
+      feedback.id,
+    );
+    await this.messenger.sendMessage(
+      chatId,
+      buildAdminReplyPrompt(feedback.sender_name),
+      buildCancelStateKeyboard(),
+    );
+  }
+
+  private async handleAdminReplyInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const validation = validateAdminReply(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? ADMIN_REPLY_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
+      return;
+    }
+
+    const senderId = state.target_user_id;
+    const feedbackId = state.active_feedback_id;
+    const feedback = feedbackId ? await this.store.getFeedbackById(feedbackId) : null;
+    if (!senderId || !feedback || feedback.sender_telegram_id !== senderId) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(
+        chatId,
+        FEEDBACK_CONTEXT_LOST_TEXT,
+        buildMainMenuKeyboard(),
+      );
+      return;
+    }
+
+    const reply = validation.normalized;
+    try {
+      await this.messenger.sendMessage(
+        senderId,
+        buildAdminReplyToUserText(reply),
+        buildFeedbackWriteAgainKeyboard(),
+      );
+    } catch (error) {
+      logger.warn("Failed to deliver the admin reply to the user", {
+        feedbackId,
+        senderTelegramId: senderId,
+        reason: errorMessage(error),
+      });
+      await this.store.setUserState(user.id, null, null);
+      await this.safelySendMessage(chatId, FEEDBACK_REPLY_FAILED_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    await this.store.updateFeedbackReply(feedback.id, reply);
+    await this.store.setUserState(user.id, null, null);
+    await this.messenger.sendMessage(chatId, FEEDBACK_REPLY_SENT_TEXT);
   }
 
   // -------------------------------------------------------------------------

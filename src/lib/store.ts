@@ -1,4 +1,5 @@
 import type {
+  FeedbackMessage,
   GiftStatus,
   Participant,
   Room,
@@ -37,6 +38,13 @@ export interface NewParticipantInput {
 export interface AssignmentUpdate {
   telegramId: number;
   targetTelegramId: number;
+}
+
+export interface CreateFeedbackInput {
+  senderTelegramId: number;
+  senderName: string;
+  senderUsername: string | null;
+  message: string;
 }
 
 /**
@@ -96,17 +104,26 @@ export interface BotStore {
   addExclusion(roomId: string, userATelegramId: number, userBTelegramId: number): Promise<void>;
   removeExclusion(roomId: string, exclusionId: string): Promise<void>;
 
+  // ---- feedback -------------------------------------------------------------
+  /** Saves a new user feedback message addressed to the bot admin. */
+  createFeedback(input: CreateFeedbackInput): Promise<FeedbackMessage>;
+  getFeedbackById(feedbackId: string): Promise<FeedbackMessage | null>;
+  /** Stores the admin reply and marks the feedback as replied. */
+  updateFeedbackReply(feedbackId: string, adminReply: string): Promise<void>;
+
   // ---- conversation state --------------------------------------------------
   getUserState(telegramId: number): Promise<UserState | null>;
   /**
    * Sets or clears (state = null) the conversation state of a Telegram user.
-   * `targetUserId` is only used by the anonymous messaging states.
+   * `targetUserId` is used by the anonymous messaging and admin reply states.
+   * `activeFeedbackId` links an admin reply state to a feedback row.
    */
   setUserState(
     telegramId: number,
     state: UserStateName | null,
     activeRoomId: string | null,
     targetUserId?: number | null,
+    activeFeedbackId?: string | null,
   ): Promise<void>;
   /** Removes every state pointing at a room (e.g. after the pairs are drawn). */
   clearUserStatesForRoom(roomId: string): Promise<void>;

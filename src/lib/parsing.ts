@@ -92,6 +92,8 @@ export type CallbackAction =
   | { type: "cancel_anon" }
   | { type: "qr_invite"; roomId: string }
   | { type: "delete_msg" }
+  | { type: "start_feedback" }
+  | { type: "reply_feedback"; feedbackId: string }
   | { type: "unknown" };
 
 type RoomCallbackType =
@@ -162,6 +164,15 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data === CALLBACK.DELETE_MSG) {
     return { type: "delete_msg" };
+  }
+  if (data === CALLBACK.START_FEEDBACK) {
+    return { type: "start_feedback" };
+  }
+  if (data.startsWith(CALLBACK.REPLY_FEEDBACK_PREFIX)) {
+    const feedbackId = data.slice(CALLBACK.REPLY_FEEDBACK_PREFIX.length);
+    return isUuid(feedbackId)
+      ? { type: "reply_feedback", feedbackId }
+      : { type: "unknown" };
   }
   if (data.startsWith(CALLBACK.QR_INVITE_PREFIX)) {
     return roomCallbackAction("qr_invite", data.slice(CALLBACK.QR_INVITE_PREFIX.length));

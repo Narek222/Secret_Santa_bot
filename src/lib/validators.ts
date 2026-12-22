@@ -7,9 +7,12 @@
  */
 
 import {
+  ADMIN_REPLY_MAX_LENGTH,
   ANON_MESSAGE_MAX_LENGTH,
   BUDGET_MAX_LENGTH,
   EVENT_DATE_MAX_LENGTH,
+  FEEDBACK_MESSAGE_MAX_LENGTH,
+  FEEDBACK_MESSAGE_MIN_LENGTH,
   WISHLIST_MAX_LENGTH,
 } from "./constants";
 
@@ -30,6 +33,12 @@ export const WISHLIST_VALIDATION_ERROR =
 
 export const ANON_MESSAGE_VALIDATION_ERROR =
   "⚠️ Հաղորդագրությունը չափազանց կարճ է կամ դատարկ։ Գրեք առնվազն 2 նիշ․";
+
+export const FEEDBACK_VALIDATION_ERROR =
+  "⚠️ Հաղորդագրությունը պետք է պարունակի առնվազն 5 և առավելագույնը 1500 նիշ։";
+
+export const ADMIN_REPLY_VALIDATION_ERROR =
+  "⚠️ Պատասխանը չի կարող դատարկ լինել և չպետք է գերազանցի 1500 նիշը։";
 
 const EVENT_DATE_MIN_LENGTH = 3;
 const WISHLIST_MIN_LENGTH = 3;
@@ -221,6 +230,44 @@ export function validateWishlistText(input: string, fieldLabel: string): Validat
   const letterCount = (normalized.match(/\p{L}/gu) ?? []).length;
   if (letterCount < 2) {
     return { valid: false, error: WISHLIST_VALIDATION_ERROR };
+  }
+
+  return { valid: true, normalized };
+}
+
+/** Validates a user feedback message sent to the bot admin. */
+export function validateFeedbackMessage(input: string): ValidationResult {
+  const normalized = input.trim();
+  if (
+    normalized.length < FEEDBACK_MESSAGE_MIN_LENGTH ||
+    normalized.length > FEEDBACK_MESSAGE_MAX_LENGTH ||
+    DISALLOWED_CONTROL_RE.test(normalized)
+  ) {
+    return { valid: false, error: FEEDBACK_VALIDATION_ERROR };
+  }
+
+  const visibleText = normalized.replace(/[\s\p{Cc}\p{Cf}]/gu, "");
+  if (visibleText.length === 0) {
+    return { valid: false, error: FEEDBACK_VALIDATION_ERROR };
+  }
+
+  return { valid: true, normalized };
+}
+
+/** Validates an admin reply sent to a feedback author. */
+export function validateAdminReply(input: string): ValidationResult {
+  const normalized = input.trim();
+  if (
+    normalized.length === 0 ||
+    normalized.length > ADMIN_REPLY_MAX_LENGTH ||
+    DISALLOWED_CONTROL_RE.test(normalized)
+  ) {
+    return { valid: false, error: ADMIN_REPLY_VALIDATION_ERROR };
+  }
+
+  const visibleText = normalized.replace(/[\s\p{Cc}\p{Cf}]/gu, "");
+  if (visibleText.length === 0) {
+    return { valid: false, error: ADMIN_REPLY_VALIDATION_ERROR };
   }
 
   return { valid: true, normalized };

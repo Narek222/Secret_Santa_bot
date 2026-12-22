@@ -99,6 +99,118 @@ describe("anti-wishlist flow", () => {
   });
 });
 
+describe("questions and suggestions feedback flow", () => {
+  const ADMIN: TestUser = { id: 9001, first_name: "Ադմին" };
+
+  it("starts the feedback prompt from the persistent menu and saves valid feedback", async () => {
+    const previousAdminId = process.env.ADMIN_TELEGRAM_ID;
+    process.env.ADMIN_TELEGRAM_ID = String(ADMIN.id);
+    try {
+      const { bot, store, messenger } = createBot();
+
+      await bot.handleUpdate(privateText(ANI, "💬 Հարցեր և առաջարկներ"));
+      expect(await store.getUserState(ANI.id)).toMatchObject({ state: "AWAITING_FEEDBACK" });
+      const prompt = messenger.lastMessageTo(ANI.id);
+      expect(prompt?.text).toBe(
+        "💬 <b>Հարցեր և առաջարկներ</b>\n\nՈւնե՞ք հարց բոտի վերաբերյալ, առաջարկ նոր ֆունկցիայի համար, կամ ցանկանո՞ւմ եք պատվիրել նմանատիպ Telegram բոտ կամ վեբ կայք Ձեր բիզնեսի համար։\n\nԳրեք Ձեր հաղորդագրությունը ստորև․",
+      );
+      expect(keyboardActions(prompt?.keyboard)).toEqual(["cancel_state"]);
+
+      // Too short feedback is rejected and the state is kept.
+      messenger.clear();
+      await bot.handleUpdate(privateText(ANI, "կարճ"));
+      expect(await store.getUserState(ANI.id)).toMatchObject({ state: "AWAITING_FEEDBACK" });
+      expect(store.allFeedback()).toHaveLength(0);
+
+      // Valid feedback is stored, confirmed to the user and forwarded to the admin.
+      messenger.clear();
+      await bot.handleUpdate(privateText(ANI, "  Ցանկանում եմ նմանատիպ բոտ իմ բիզնեսի համար  "));
+      expect(await store.getUserState(ANI.id)).toBeNull();
+      const feedback = store.allFeedback()[0];
+      expect(feedback).toMatchObject({
+        sender_telegram_id: ANI.id,
+        sender_name: "Անի Պետրոսյան",
+        sender_username: "ani_p",
+        message: "Ցանկանում եմ նմանատիպ բոտ իմ բիզնեսի համար",
+        status: "open",
+      });
+      expect(messenger.lastMessageTo(ANI.id)?.text).toBe(
+        "✅ <b>Շնորհակալություն։</b> Ձեր հաղորդագրությունը հաջողությամբ ուղարկվել է ադմինիստրատորին։ Մենք շուտով կպատասխանենք Ձեզ այստեղ։",
+      );
+      const adminMessage = messenger.lastMessageTo(ADMIN.id);
+      expect(adminMessage?.text).toBe(
+        `📩 <b>Նոր հարց / առաջարկ բոտից</b>\n\n👤 <b>Օգտատեր՝</b> Անի Պետրոսյան (@ani_p)\n🆔 <code>${ANI.id}</code>\n\n<blockquote>Ցանկանում եմ նմանատիպ բոտ իմ բիզնեսի համար</blockquote>`,
+      );
+      expect(keyboardActions(adminMessage?.keyboard)).toEqual([
+        `reply_feedback_${feedback?.id}`,
+      ]);
+    } finally {
+      if (previousAdminId === undefined) {
+        delete process.env.ADMIN_TELEGRAM_ID;
+      } else {
+        process.env.ADMIN_TELEGRAM_ID = previousAdminId;
+      }
+    }
+  });
+
+  it("lets only the admin reply and delivers the reply to the user", async () => {
+    const previousAdminId = process.env.ADMIN_TELEGRAM_ID;
+    process.env.ADMIN_TELEGRAM_ID = String(ADMIN.id);
+    try {
+      const { bot, store, messenger } = createBot();
+      const feedback = await store.createFeedback({
+        senderTelegramId: ANI.id,
+        senderName: "Անի Պետրոսյան",
+        senderUsername: "ani_p",
+        message: "Ունեմ հարց բոտի մասին",
+      });
+
+      await bot.handleUpdate(callbackPress(KAREN, `reply_feedback_${feedback.id}`));
+      expect(messenger.lastAnswer()).toMatchObject({ showAlert: true });
+      expect(await store.getUserState(KAREN.id)).toBeNull();
+
+      messenger.clear();
+      await bot.handleUpdate(callbackPress(ADMIN, `reply_feedback_${feedback.id}`));
+      expect(await store.getUserState(ADMIN.id)).toMatchObject({
+        state: "AWAITING_ADMIN_REPLY",
+        target_user_id: ANI.id,
+        active_feedback_id: feedback.id,
+      });
+      const prompt = messenger.lastMessageTo(ADMIN.id);
+      expect(prompt?.text).toBe("✍️ Գրեք Ձեր պատասխանը <b>Անի Պետրոսյան</b>-ին․");
+      expect(keyboardActions(prompt?.keyboard)).toEqual(["cancel_state"]);
+
+      messenger.clear();
+      await bot.handleUpdate(privateText(ADMIN, "Բարև Անի, շուտով կպատասխանեմ։"));
+      const reply = messenger.lastMessageTo(ANI.id);
+      expect(reply?.text).toBe(
+        "👨‍💻 <b>Պատասխան ադմինիստրատորից․</b>\n\n<blockquote>Բարև Անի, շուտով կպատասխանեմ։</blockquote>",
+      );
+      expect(keyboardActions(reply?.keyboard)).toEqual(["start_feedback"]);
+      expect(messenger.lastMessageTo(ADMIN.id)?.text).toBe(
+        "✅ Պատասխանը հաջողությամբ ուղարկվեց։",
+      );
+      expect(await store.getUserState(ADMIN.id)).toBeNull();
+      expect(await store.getFeedbackById(feedback.id)).toMatchObject({
+        admin_reply: "Բարև Անի, շուտով կպատասխանեմ։",
+        status: "replied",
+      });
+
+      // The "write again" button reopens the feedback prompt for the user.
+      messenger.clear();
+      await bot.handleUpdate(callbackPress(ANI, "start_feedback"));
+      expect(await store.getUserState(ANI.id)).toMatchObject({ state: "AWAITING_FEEDBACK" });
+      expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Հարցեր և առաջարկներ");
+    } finally {
+      if (previousAdminId === undefined) {
+        delete process.env.ADMIN_TELEGRAM_ID;
+      } else {
+        process.env.ADMIN_TELEGRAM_ID = previousAdminId;
+      }
+    }
+  });
+});
+
 describe("gift ready status", () => {
   it("notifies the recipient, refreshes the card and can be reset", async () => {
     const { bot, store, messenger, room } = await setupMatchedRoom();

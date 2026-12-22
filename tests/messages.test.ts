@@ -118,8 +118,8 @@ describe("Armenian UI texts", () => {
   it("builds the persistent main menu, guide and cancel keyboards", () => {
     expect(buildMainMenuKeyboard()).toEqual({
       keyboard: [
-        [{ text: "🎅 Ստեղծել նոր խաղ" }],
-        [{ text: "🎮 Իմ խաղերը" }, { text: "ℹ️ Ինչպես խաղալ" }],
+        [{ text: "🎅 Ստեղծել նոր խաղ" }, { text: "🎮 Իմ խաղերը" }],
+        [{ text: "ℹ️ Ինչպես խաղալ" }, { text: "💬 Հարցեր և առաջարկներ" }],
       ],
       resize_keyboard: true,
       is_persistent: true,

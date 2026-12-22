@@ -131,6 +131,9 @@ export const ALERTS = {
 
 export const NON_TEXT_MESSAGE_TEXT = "🤔 Խնդրում ենք ուղարկել տեքստային հաղորդագրություն։";
 
+export const NON_TEXT_STATE_MESSAGE_TEXT =
+  "⚠️ Այս փուլում անհրաժեշտ է ուղարկել միայն տեքստային հաղորդագրություն (ոչ թե նկար, սթիքեր կամ ձայնային հաղորդագրություն)։";
+
 export const GENERIC_ERROR_TEXT =
   "😔 Ցավոք, ինչ-որ բան սխալ գնաց։ Խնդրում ենք փորձել մի փոքր ուշ։";
 

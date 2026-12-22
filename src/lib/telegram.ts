@@ -78,7 +78,13 @@ export interface BotCommand {
 // Low-level API client
 // ---------------------------------------------------------------------------
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 8_000;
+const MAX_ATTEMPTS = 3;
+const RETRY_BACKOFF_MS = 400;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 interface TelegramApiResponse<T> {
   ok: boolean;
@@ -121,18 +127,35 @@ export class TelegramApi {
   ): Promise<T> {
     const url = `https://api.telegram.org/bot${this.token}/${method}`;
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
-        cache: "no-store",
-      });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new TelegramApiError(method, `network error: ${reason}`);
+    let response: Response | undefined;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+      try {
+        response = await this.fetchImpl(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(timeoutMs),
+          cache: "no-store",
+        });
+        break;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        if (attempt < MAX_ATTEMPTS) {
+          logger.warn("Telegram API network error, retrying", {
+            method,
+            attempt,
+            maxAttempts: MAX_ATTEMPTS,
+            backoffMs: RETRY_BACKOFF_MS,
+            reason,
+          });
+          await sleep(RETRY_BACKOFF_MS);
+          continue;
+        }
+        throw new TelegramApiError(method, `network error: ${reason}`);
+      }
+    }
+    if (!response) {
+      throw new TelegramApiError(method, "network error: no response");
     }
 
     let body: TelegramApiResponse<T>;
@@ -164,7 +187,6 @@ export class TelegramApi {
           ? { drop_pending_updates: params.dropPendingUpdates }
           : {}),
       },
-      20_000,
     );
   }
 

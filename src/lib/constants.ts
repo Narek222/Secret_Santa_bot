@@ -9,19 +9,19 @@ export const ROOM_CODE_LENGTH = 6;
 export const ROOM_CODE_MAX_ATTEMPTS = 10;
 
 /** Maximum length of the budget text a creator can enter. */
-export const BUDGET_MAX_LENGTH = 120;
+export const BUDGET_MAX_LENGTH = 40;
 
 /** Maximum length of a participant's wishlist. */
-export const WISHLIST_MAX_LENGTH = 1000;
+export const WISHLIST_MAX_LENGTH = 500;
 
 /** Maximum length of a participant's anti-wishlist ("what NOT to gift"). */
-export const ANTI_WISHLIST_MAX_LENGTH = 1000;
+export const ANTI_WISHLIST_MAX_LENGTH = 500;
 
 /** Maximum length of the optional free-text event date. */
-export const EVENT_DATE_MAX_LENGTH = 120;
+export const EVENT_DATE_MAX_LENGTH = 50;
 
 /** Maximum length of the user text forwarded in an anonymous message. */
-export const ANON_MESSAGE_MAX_LENGTH = 3500;
+export const ANON_MESSAGE_MAX_LENGTH = 1000;
 
 /** Minimum number of participants required to draw pairs. */
 export const MIN_PARTICIPANTS_TO_DRAW = 3;

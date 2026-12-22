@@ -8,33 +8,26 @@
 
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from "./codes";
 import {
-  ANTI_WISHLIST_MAX_LENGTH,
-  BUDGET_MAX_LENGTH,
-  EVENT_DATE_MAX_LENGTH,
   MESSAGE_SEND_CONCURRENCY,
   MIN_PARTICIPANTS_TO_DRAW,
   ROOM_CODE_MAX_ATTEMPTS,
   ROOM_DEEPLINK_PREFIX,
-  WISHLIST_MAX_LENGTH,
 } from "./constants";
 import {
   buildConstrainedAssignments,
   isValidDerangement,
   NoValidAssignmentsError,
 } from "./derangement";
-import { buildFullName, normalizeUsername, normalizeWhitespace } from "./format";
+import { buildFullName, normalizeUsername } from "./format";
 import { logger } from "./logger";
 import {
   ALERTS,
   ANON_CONTEXT_LOST_TEXT,
   ANON_DELIVERY_FAILED_TEXT,
-  ANON_EMPTY_TEXT,
   ANON_SENT_TO_RECIPIENT_TEXT,
   ANON_SENT_TO_SANTA_TEXT,
   ANON_TO_RECIPIENT_PROMPT,
   ANON_TO_SANTA_PROMPT,
-  ANTI_WISHLIST_EMPTY_TEXT,
-  BUDGET_EMPTY_TEXT,
   BUTTONS,
   buildAddExclusionStep1Keyboard,
   buildAddExclusionStep1Prompt,
@@ -42,9 +35,7 @@ import {
   buildAddExclusionStep2Prompt,
   buildAfterDeleteKeyboard,
   buildAnonToRecipientKeyboard,
-  buildAntiWishlistTooLongText,
   buildAssignmentMessage,
-  buildBudgetTooLongText,
   buildCancelStateKeyboard,
   buildConfirmDeleteRoomKeyboard,
   buildConfirmDeleteRoomText,
@@ -56,7 +47,6 @@ import {
   buildEditWishlistPrompt,
   buildEventDateKeyboard,
   buildEventDatePrompt,
-  buildEventDateTooLongText,
   buildExclusionsDashboard,
   buildFallbackText,
   buildGameAlreadyStartedText,
@@ -92,7 +82,6 @@ import {
   buildWaitingRoomDashboard,
   buildWelcomeText,
   buildWishlistPromptAfterBudget,
-  buildWishlistTooLongText,
   buildWriteAgainKeyboard,
   CANCEL_ANON_TEXT,
   CANCEL_ANTI_WISHLIST_TEXT,
@@ -101,19 +90,18 @@ import {
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
   DRAW_FAILED_ROLLBACK_TEXT,
-  EVENT_DATE_EMPTY_TEXT,
   GAME_NOT_READY_TEXT,
   GENERIC_ERROR_TEXT,
   GROUP_JOIN_HINT_TEXT,
   GROUP_START_HINT_TEXT,
   HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
+  NON_TEXT_STATE_MESSAGE_TEXT,
   QR_INVITE_FAILED_TEXT,
   QUICK_QUESTION_SENT_TEXT,
   ROOM_CONTEXT_LOST_TEXT,
   ROOM_DELETED_SUCCESS_TEXT,
   UNKNOWN_COMMAND_TEXT,
-  WISHLIST_EMPTY_TEXT,
   WISHLIST_GAME_STARTED_TEXT,
   WISHLIST_NOT_PARTICIPANT_TEXT,
   WISHLIST_ROOM_MISSING_TEXT,
@@ -126,6 +114,16 @@ import {
   runWithConcurrency,
 } from "./parsing";
 import { DuplicateRoomCodeError, type BotStore } from "./store";
+import {
+  ANON_MESSAGE_VALIDATION_ERROR,
+  BUDGET_VALIDATION_ERROR,
+  EVENT_DATE_VALIDATION_ERROR,
+  WISHLIST_VALIDATION_ERROR,
+  validateAnonMessage,
+  validateBudget,
+  validateEventDate,
+  validateWishlistText,
+} from "./validators";
 import type {
   InlineKeyboardMarkup,
   Messenger,
@@ -235,7 +233,11 @@ export class SecretSantaBot {
     }
 
     if (!text) {
-      await this.messenger.sendMessage(chatId, NON_TEXT_MESSAGE_TEXT);
+      const state = await this.store.getUserState(from.id);
+      await this.messenger.sendMessage(
+        chatId,
+        state?.state ? NON_TEXT_STATE_MESSAGE_TEXT : NON_TEXT_MESSAGE_TEXT,
+      );
       return;
     }
 
@@ -559,15 +561,16 @@ export class SecretSantaBot {
       return;
     }
 
-    const budget = normalizeWhitespace(text);
-    if (!budget) {
-      await this.messenger.sendMessage(chatId, BUDGET_EMPTY_TEXT, buildCancelStateKeyboard());
+    const validation = validateBudget(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? BUDGET_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
       return;
     }
-    if (budget.length > BUDGET_MAX_LENGTH) {
-      await this.messenger.sendMessage(chatId, buildBudgetTooLongText(), buildCancelStateKeyboard());
-      return;
-    }
+    const budget = validation.normalized;
 
     await this.store.updateRoom(room.id, { budget });
     await this.store.setUserState(user.id, "AWAITING_EVENT_DATE", room.id);
@@ -606,19 +609,16 @@ export class SecretSantaBot {
       return;
     }
 
-    const eventDate = normalizeWhitespace(text);
-    if (!eventDate) {
-      await this.messenger.sendMessage(chatId, EVENT_DATE_EMPTY_TEXT, buildEventDateKeyboard());
-      return;
-    }
-    if (eventDate.length > EVENT_DATE_MAX_LENGTH) {
+    const validation = validateEventDate(text);
+    if (!validation.valid || !validation.normalized) {
       await this.messenger.sendMessage(
         chatId,
-        buildEventDateTooLongText(),
-        buildEventDateKeyboard(),
+        validation.error ?? EVENT_DATE_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
       );
       return;
     }
+    const eventDate = validation.normalized;
 
     await this.store.updateRoom(room.id, { event_date: eventDate });
     await this.store.setUserState(user.id, "AWAITING_WISHLIST", room.id);
@@ -704,15 +704,16 @@ export class SecretSantaBot {
       return;
     }
 
-    const wishlist = text.trim();
-    if (!wishlist) {
-      await this.messenger.sendMessage(chatId, WISHLIST_EMPTY_TEXT, buildCancelStateKeyboard());
+    const validation = validateWishlistText(text, "Նվերի ցանկություն");
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? WISHLIST_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
       return;
     }
-    if (wishlist.length > WISHLIST_MAX_LENGTH) {
-      await this.messenger.sendMessage(chatId, buildWishlistTooLongText(), buildCancelStateKeyboard());
-      return;
-    }
+    const wishlist = validation.normalized;
 
     const isEdit = hasText(participant.wishlist);
 
@@ -772,19 +773,16 @@ export class SecretSantaBot {
       return;
     }
 
-    const antiWishlist = text.trim();
-    if (!antiWishlist) {
-      await this.messenger.sendMessage(chatId, ANTI_WISHLIST_EMPTY_TEXT, buildCancelStateKeyboard());
-      return;
-    }
-    if (antiWishlist.length > ANTI_WISHLIST_MAX_LENGTH) {
+    const validation = validateWishlistText(text, "Ինչ չնվիրել");
+    if (!validation.valid || !validation.normalized) {
       await this.messenger.sendMessage(
         chatId,
-        buildAntiWishlistTooLongText(),
+        validation.error ?? WISHLIST_VALIDATION_ERROR,
         buildCancelStateKeyboard(),
       );
       return;
     }
+    const antiWishlist = validation.normalized;
 
     await this.store.updateAntiWishlist(room.id, user.id, antiWishlist);
     await this.store.setUserState(user.id, null, null);
@@ -2108,11 +2106,16 @@ export class SecretSantaBot {
     state: UserState,
     text: string,
   ): Promise<void> {
-    const messageText = text.trim();
-    if (!messageText) {
-      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelStateKeyboard());
+    const validation = validateAnonMessage(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? ANON_MESSAGE_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
       return;
     }
+    const messageText = validation.normalized;
 
     const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
     const targetId = state.target_user_id;
@@ -2158,11 +2161,16 @@ export class SecretSantaBot {
     state: UserState,
     text: string,
   ): Promise<void> {
-    const messageText = text.trim();
-    if (!messageText) {
-      await this.messenger.sendMessage(chatId, ANON_EMPTY_TEXT, buildCancelStateKeyboard());
+    const validation = validateAnonMessage(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? ANON_MESSAGE_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
       return;
     }
+    const messageText = validation.normalized;
 
     const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
     const santaId = state.target_user_id;

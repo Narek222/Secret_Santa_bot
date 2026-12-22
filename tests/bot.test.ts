@@ -13,10 +13,13 @@ import {
   HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
   UNKNOWN_COMMAND_TEXT,
-  WISHLIST_EMPTY_TEXT,
   WISHLIST_ROOM_MISSING_TEXT,
   buildGameAlreadyStartedText,
 } from "@/lib/messages";
+import {
+  BUDGET_VALIDATION_ERROR,
+  WISHLIST_VALIDATION_ERROR,
+} from "@/lib/validators";
 import type { Room } from "@/lib/types";
 
 import { FakeMessenger } from "./helpers/fake-messenger";
@@ -227,14 +230,13 @@ describe("budget and wishlist input handling", () => {
 
     // Whitespace only: rejected, state kept.
     await bot.handleUpdate(privateText(ANI, "   "));
-    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Խնդրում ենք բյուջեն գրել տեքստով");
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(BUDGET_VALIDATION_ERROR);
     expect((await store.getRoomById(room.id))?.budget).toBeNull();
     expect((await store.getUserState(ANI.id))?.state).toBe("AWAITING_BUDGET");
 
-    // Too long: rejected, state kept.
-    await bot.handleUpdate(privateText(ANI, "x".repeat(121)));
-    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Բյուջեն շատ երկար է");
-    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("120");
+    // Too long / without digits: rejected, state kept.
+    await bot.handleUpdate(privateText(ANI, "x".repeat(41)));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(BUDGET_VALIDATION_ERROR);
     expect((await store.getRoomById(room.id))?.budget).toBeNull();
     expect((await store.getUserState(ANI.id))?.state).toBe("AWAITING_BUDGET");
 
@@ -289,12 +291,11 @@ describe("budget and wishlist input handling", () => {
     await bot.handleUpdate(callbackPress(ANI, "skip_event_date"));
 
     await bot.handleUpdate(privateText(ANI, " \n "));
-    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(WISHLIST_EMPTY_TEXT);
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(WISHLIST_VALIDATION_ERROR);
     expect((await store.getUserState(ANI.id))?.state).toBe("AWAITING_WISHLIST");
 
-    await bot.handleUpdate(privateText(ANI, "ա".repeat(1001)));
-    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Ցանկությունը շատ երկար է");
-    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("1000");
+    await bot.handleUpdate(privateText(ANI, "ա".repeat(501)));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(WISHLIST_VALIDATION_ERROR);
     expect((await store.getParticipant(room.id, ANI.id))?.wishlist).toBeNull();
     expect((await store.getUserState(ANI.id))?.state).toBe("AWAITING_WISHLIST");
 

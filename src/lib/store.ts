@@ -2,6 +2,7 @@ import type {
   GiftStatus,
   Participant,
   Room,
+  RoomExclusion,
   RoomStatus,
   UserState,
   UserStateName,
@@ -83,6 +84,17 @@ export interface BotStore {
   saveAssignments(roomId: string, assignments: readonly AssignmentUpdate[]): Promise<void>;
   /** Clears all targets of a room (used when rolling back a failed draw). */
   clearAssignments(roomId: string): Promise<void>;
+
+  // ---- exclusions ----------------------------------------------------------
+  /** All exclusion pairs of a room (ordered by creation time). */
+  listExclusions(roomId: string): Promise<RoomExclusion[]>;
+  getExclusionById(exclusionId: string): Promise<RoomExclusion | null>;
+  /**
+   * Persists a mutual exclusion between two participants. The pair is stored
+   * normalized as min(a, b), max(a, b); adding an existing pair is a no-op.
+   */
+  addExclusion(roomId: string, userATelegramId: number, userBTelegramId: number): Promise<void>;
+  removeExclusion(roomId: string, exclusionId: string): Promise<void>;
 
   // ---- conversation state --------------------------------------------------
   getUserState(telegramId: number): Promise<UserState | null>;

@@ -17,7 +17,11 @@ import {
   ROOM_DEEPLINK_PREFIX,
   WISHLIST_MAX_LENGTH,
 } from "./constants";
-import { buildAssignments, isValidDerangement } from "./derangement";
+import {
+  buildConstrainedAssignments,
+  isValidDerangement,
+  NoValidAssignmentsError,
+} from "./derangement";
 import { buildFullName, normalizeUsername, normalizeWhitespace } from "./format";
 import { logger } from "./logger";
 import {
@@ -32,6 +36,10 @@ import {
   ANTI_WISHLIST_EMPTY_TEXT,
   BUDGET_EMPTY_TEXT,
   BUTTONS,
+  buildAddExclusionStep1Keyboard,
+  buildAddExclusionStep1Prompt,
+  buildAddExclusionStep2Keyboard,
+  buildAddExclusionStep2Prompt,
   buildAfterDeleteKeyboard,
   buildAnonToRecipientKeyboard,
   buildAntiWishlistTooLongText,
@@ -49,6 +57,7 @@ import {
   buildEventDateKeyboard,
   buildEventDatePrompt,
   buildEventDateTooLongText,
+  buildExclusionsDashboard,
   buildFallbackText,
   buildGameAlreadyStartedText,
   buildGiftReadyNotification,
@@ -126,7 +135,14 @@ import type {
   TelegramUpdate,
   TelegramUser,
 } from "./telegram";
-import type { GiftStatus, Participant, QuickQuestionTopic, Room, UserState } from "./types";
+import type {
+  GiftStatus,
+  Participant,
+  QuickQuestionTopic,
+  Room,
+  RoomExclusion,
+  UserState,
+} from "./types";
 
 export interface BotDependencies {
   store: BotStore;
@@ -140,6 +156,10 @@ export interface BotDependencies {
 interface PlannedAssignment {
   giver: Participant;
   receiver: Participant;
+}
+
+function exclusionPairKey(first: number, second: number): string {
+  return first <= second ? `${first}:${second}` : `${second}:${first}`;
 }
 
 function hasText(value: string | null | undefined): value is string {
@@ -335,8 +355,7 @@ export class SecretSantaBot {
     if (existingParticipant && hasText(existingParticipant.wishlist)) {
       // Already fully joined: show the room card again instead of asking again.
       await this.store.setUserState(user.id, null, null);
-      const participantCount = await this.store.countParticipants(room.id);
-      const card = this.buildCardContent(room, existingParticipant, participantCount, "view");
+      const card = await this.buildCardContentWithCounts(room, existingParticipant, "view");
       await this.messenger.sendMessage(chatId, card.text, card.keyboard);
       return;
     }
@@ -809,6 +828,7 @@ export class SecretSantaBot {
     participantCount: number,
     mode: RoomCardMode,
     readyCount = 0,
+    exclusionsCount = 0,
   ): { text: string; keyboard: InlineKeyboardMarkup } {
     return buildRoomCard({
       room,
@@ -816,6 +836,7 @@ export class SecretSantaBot {
       botUsername: this.botUsername,
       participantCount,
       readyCount,
+      exclusionsCount,
       mode,
     });
   }
@@ -829,12 +850,17 @@ export class SecretSantaBot {
     const readyCount = participants.filter(
       (candidate) => candidate.gift_status === "ready",
     ).length;
+    const exclusionsCount =
+      room.status === "waiting" && room.creator_id === participant.telegram_id
+        ? (await this.store.listExclusions(room.id)).length
+        : 0;
     return this.buildCardContent(
       room,
       participant,
       participants.length,
       mode,
       readyCount,
+      exclusionsCount,
     );
   }
 
@@ -992,6 +1018,36 @@ export class SecretSantaBot {
         return;
       case "manage_users":
         await this.handleManageUsers(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "exclusions":
+        await this.handleShowExclusions(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "delete_exclusion":
+        await this.handleDeleteExclusion(cbq, from, chat.id, message.message_id, action.exclusionId);
+        return;
+      case "add_exclusion_step1":
+        await this.handleAddExclusionStep1(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "add_exclusion_step2":
+        await this.handleAddExclusionStep2(
+          cbq,
+          from,
+          chat.id,
+          message.message_id,
+          action.roomId,
+          action.userAId,
+        );
+        return;
+      case "save_exclusion":
+        await this.handleSaveExclusion(
+          cbq,
+          from,
+          chat.id,
+          message.message_id,
+          action.roomId,
+          action.userAId,
+          action.userBId,
+        );
         return;
       case "remove_participant":
         await this.handleRemoveParticipant(
@@ -1427,11 +1483,14 @@ export class SecretSantaBot {
 
     if (room.status === "waiting") {
       const participants = await this.store.listParticipants(room.id);
+      const exclusionsCount =
+        room.creator_id === from.id ? (await this.store.listExclusions(room.id)).length : 0;
       const { text, keyboard } = buildWaitingRoomDashboard({
         room,
         participants,
         viewerId: from.id,
         botUsername: this.botUsername,
+        exclusionsCount,
       });
       await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
       return;
@@ -1474,6 +1533,183 @@ export class SecretSantaBot {
       totalCount: participants.length,
     });
     await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
+  }
+
+  // -------------------------------------------------------------------------
+  // Creator exclusion rules ("who cannot gift whom")
+  // -------------------------------------------------------------------------
+
+  /** Loads a waiting room and verifies the caller is its creator. */
+  private async requireCreatorWaitingRoom(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    roomId: string,
+  ): Promise<Room | null> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return null;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_MANAGE_EXCLUSIONS);
+      return null;
+    }
+    if (room.status !== "waiting") {
+      await this.alert(cbq, ALERTS.ALREADY_MATCHED);
+      return null;
+    }
+    return room;
+  }
+
+  private async buildExclusionsDashboardContent(room: Room): Promise<{
+    text: string;
+    keyboard: InlineKeyboardMarkup;
+  }> {
+    const [participants, exclusions] = await Promise.all([
+      this.store.listParticipants(room.id),
+      this.store.listExclusions(room.id),
+    ]);
+    return buildExclusionsDashboard({ room, participants, exclusions });
+  }
+
+  private async handleShowExclusions(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.requireCreatorWaitingRoom(cbq, from, roomId);
+    if (!room) {
+      return;
+    }
+
+    const dashboard = await this.buildExclusionsDashboardContent(room);
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(chatId, messageId, dashboard.text, dashboard.keyboard);
+  }
+
+  private async handleAddExclusionStep1(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.requireCreatorWaitingRoom(cbq, from, roomId);
+    if (!room) {
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      buildAddExclusionStep1Prompt(),
+      buildAddExclusionStep1Keyboard(room.id, participants),
+    );
+  }
+
+  private async handleAddExclusionStep2(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+    userAId: number,
+  ): Promise<void> {
+    const room = await this.requireCreatorWaitingRoom(cbq, from, roomId);
+    if (!room) {
+      return;
+    }
+
+    const [participants, exclusions] = await Promise.all([
+      this.store.listParticipants(room.id),
+      this.store.listExclusions(room.id),
+    ]);
+    const userA = participants.find((participant) => participant.telegram_id === userAId);
+    if (!userA) {
+      await this.alert(cbq, ALERTS.PARTICIPANT_NOT_FOUND);
+      return;
+    }
+
+    const alreadyExcluded = new Set<number>();
+    for (const exclusion of exclusions) {
+      if (exclusion.user_a_telegram_id === userAId) {
+        alreadyExcluded.add(exclusion.user_b_telegram_id);
+      } else if (exclusion.user_b_telegram_id === userAId) {
+        alreadyExcluded.add(exclusion.user_a_telegram_id);
+      }
+    }
+    const candidates = participants.filter(
+      (participant) =>
+        participant.telegram_id !== userAId && !alreadyExcluded.has(participant.telegram_id),
+    );
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      buildAddExclusionStep2Prompt(userA.full_name),
+      buildAddExclusionStep2Keyboard(room.id, userAId, candidates),
+    );
+  }
+
+  private async handleSaveExclusion(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+    userAId: number,
+    userBId: number,
+  ): Promise<void> {
+    const room = await this.requireCreatorWaitingRoom(cbq, from, roomId);
+    if (!room) {
+      return;
+    }
+    if (userAId === userBId) {
+      await this.alert(cbq, ALERTS.CANNOT_EXCLUDE_SELF);
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    const userA = participants.find((participant) => participant.telegram_id === userAId);
+    const userB = participants.find((participant) => participant.telegram_id === userBId);
+    if (!userA || !userB) {
+      await this.alert(cbq, ALERTS.PARTICIPANT_NOT_FOUND);
+      return;
+    }
+
+    await this.store.addExclusion(room.id, userAId, userBId);
+    const dashboard = await this.buildExclusionsDashboardContent(room);
+    await this.messenger.answerCallbackQuery(cbq.id, { text: ALERTS.EXCLUSION_ADDED });
+    await this.messenger.editOrSendMessage(chatId, messageId, dashboard.text, dashboard.keyboard);
+  }
+
+  private async handleDeleteExclusion(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    exclusionId: string,
+  ): Promise<void> {
+    const exclusion = await this.store.getExclusionById(exclusionId);
+    if (!exclusion) {
+      await this.alert(cbq, ALERTS.EXCLUSION_NOT_FOUND);
+      return;
+    }
+
+    const room = await this.requireCreatorWaitingRoom(cbq, from, exclusion.room_id);
+    if (!room) {
+      return;
+    }
+
+    await this.store.removeExclusion(room.id, exclusionId);
+    const dashboard = await this.buildExclusionsDashboardContent(room);
+    await this.messenger.answerCallbackQuery(cbq.id, { text: ALERTS.EXCLUSION_REMOVED });
+    await this.messenger.editOrSendMessage(chatId, messageId, dashboard.text, dashboard.keyboard);
   }
 
   // -------------------------------------------------------------------------
@@ -1999,6 +2235,19 @@ export class SecretSantaBot {
       return;
     }
 
+    // Check feasibility before claiming the room so impossible exclusions are
+    // reported with a clear alert and leave the room untouched.
+    const currentExclusions = await this.store.listExclusions(room.id);
+    try {
+      this.planAssignments(currentParticipants, currentExclusions);
+    } catch (error) {
+      if (error instanceof NoValidAssignmentsError) {
+        await this.alert(cbq, ALERTS.IMPOSSIBLE_EXCLUSIONS);
+        return;
+      }
+      throw error;
+    }
+
     // Answer immediately: delivering N private messages can take a while and
     // the Telegram client should stop showing the loading spinner.
     await this.messenger.answerCallbackQuery(cbq.id);
@@ -2018,8 +2267,13 @@ export class SecretSantaBot {
       // join, so this list is the final set of participants.
       ({ participants, assignments } = await this.planAndSaveDraw(room.id));
     } catch (error) {
-      logger.error("Draw failed, rolling back the room", error, { roomId: room.id });
       await this.rollbackDraw(room.id);
+      if (error instanceof NoValidAssignmentsError) {
+        logger.warn("Draw is impossible due to exclusion constraints", { roomId: room.id });
+        await this.safelySendMessage(chatId, ALERTS.IMPOSSIBLE_EXCLUSIONS);
+        return;
+      }
+      logger.error("Draw failed, rolling back the room", error, { roomId: room.id });
       await this.safelySendMessage(chatId, DRAW_FAILED_ROLLBACK_TEXT);
       return;
     }
@@ -2086,20 +2340,23 @@ export class SecretSantaBot {
   } // end handleDraw
 
   /**
-   * Loads the final participant list of a claimed room, builds a cyclic
-   * derangement, validates it and persists the giver -> target pairs.
+   * Loads the final participant list and exclusions of a claimed room, builds
+   * a constrained derangement, validates it and persists the giver -> target pairs.
    */
   private async planAndSaveDraw(
     roomId: string,
   ): Promise<{ participants: Participant[]; assignments: PlannedAssignment[] }> {
-    const participants = await this.store.listParticipants(roomId);
+    const [participants, exclusions] = await Promise.all([
+      this.store.listParticipants(roomId),
+      this.store.listExclusions(roomId),
+    ]);
     if (participants.length < MIN_PARTICIPANTS_TO_DRAW) {
       throw new Error(
         `Expected at least ${MIN_PARTICIPANTS_TO_DRAW} participants after claiming the room, got ${participants.length}.`,
       );
     }
 
-    const assignments = this.planAssignments(participants);
+    const assignments = this.planAssignments(participants, exclusions);
     await this.store.saveAssignments(
       roomId,
       assignments.map(({ giver, receiver }) => ({
@@ -2110,9 +2367,27 @@ export class SecretSantaBot {
     return { participants, assignments };
   }
 
-  /** Builds a cyclic derangement and double-checks it before anything is saved. */
-  private planAssignments(participants: readonly Participant[]): PlannedAssignment[] {
-    const assignments = buildAssignments(participants);
+  /**
+   * Builds a constrained derangement (no self-gifting, no excluded pairs in
+   * either direction) and double-checks it before anything is saved.
+   */
+  private planAssignments(
+    participants: readonly Participant[],
+    exclusions: readonly RoomExclusion[],
+  ): PlannedAssignment[] {
+    const excludedPairs = new Set<string>();
+    for (const exclusion of exclusions) {
+      excludedPairs.add(
+        exclusionPairKey(exclusion.user_a_telegram_id, exclusion.user_b_telegram_id),
+      );
+    }
+    const isExcludedPair = (firstKey: string | number, secondKey: string | number): boolean =>
+      excludedPairs.has(exclusionPairKey(Number(firstKey), Number(secondKey)));
+
+    const assignments = buildConstrainedAssignments(participants, {
+      getKey: (participant) => participant.telegram_id,
+      isExcluded: isExcludedPair,
+    });
     const plannedTargets = new Map<number, number>();
     for (const { giver, receiver } of assignments) {
       plannedTargets.set(giver.telegram_id, receiver.telegram_id);
@@ -2122,9 +2397,10 @@ export class SecretSantaBot {
       participants,
       (participant) => participant.telegram_id,
       (participant) => plannedTargets.get(participant.telegram_id),
+      (giverKey, receiverKey) => !isExcludedPair(giverKey, receiverKey),
     );
     if (!valid) {
-      throw new Error("Generated assignments are not a valid derangement.");
+      throw new Error("Generated assignments are not a valid constrained derangement.");
     }
     return assignments;
   }

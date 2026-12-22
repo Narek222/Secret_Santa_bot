@@ -30,6 +30,7 @@ import type {
   Participant,
   QuickQuestionTopic,
   Room,
+  RoomExclusion,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -59,6 +60,9 @@ export const BUTTONS = {
   DRAW: "🎲 Բաժանել զույգերին",
   REMOVE_PARTICIPANT: "❌ Հեռացնել",
   MANAGE_USERS: "👥 Կառավարել մասնակցիներին",
+  EXCLUSIONS: "⛔ Բացառություններ",
+  ADD_EXCLUSION: "➕ Ավելացնել բացառություն",
+  BACK_TO_GAME: "🔙 Վերադառնալ խաղին",
   DELETE_ROOM: "🗑 Ջնջել խաղը",
   LEAVE_ROOM: "🚪 Դուրս գալ խաղից",
   REFRESH: "🔄 Թարմացնել",
@@ -111,6 +115,14 @@ export const ALERTS = {
     "Սանտաներին կարող եք բացահայտել միայն այն բանից հետո, երբ զույգերը բաշխված կլինեն։",
   GIFT_ONLY_AFTER_DRAW:
     "Նվերի կարգավիճակը հասանելի է միայն այն բանից հետո, երբ զույգերը բաշխված կլինեն։",
+  ONLY_CREATOR_CAN_MANAGE_EXCLUSIONS:
+    "Միայն խաղի ստեղծողը կարող է կառավարել բացառությունները։",
+  IMPOSSIBLE_EXCLUSIONS:
+    "⚠️ Հնարավոր չէ բաժանել զույգերին՝ նշված բացառությունների պատճառով։ Խնդրում ենք հեռացնել որոշ բացառություններ կամ ավելացնել նոր մասնակիցներ։",
+  EXCLUSION_ADDED: "✅ Բացառությունը ավելացվեց",
+  EXCLUSION_REMOVED: "✅ Բացառությունը հեռացվեց",
+  EXCLUSION_NOT_FOUND: "Բացառությունը չի գտնվել։",
+  CANNOT_EXCLUDE_SELF: "Չեք կարող մասնակցին իր հետ բացառել։",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -469,6 +481,8 @@ export interface RoomCardParams {
   participantCount: number;
   /** Number of participants who already marked their gift as ready (creator progress). */
   readyCount?: number;
+  /** Number of exclusion pairs configured for a waiting room. */
+  exclusionsCount?: number;
   mode: RoomCardMode;
 }
 
@@ -515,6 +529,7 @@ export function buildWaitingRoomKeyboard(
   viewerTelegramId: number,
   participantCount: number,
   botUsername: string,
+  exclusionsCount = 0,
 ): InlineKeyboardMarkup {
   const inviteLink = buildInviteLink(botUsername, room.code);
   const rows: InlineKeyboardButton[][] = [
@@ -543,6 +558,12 @@ export function buildWaitingRoomKeyboard(
   const isCreator = room.creator_id === viewerTelegramId;
   if (isCreator) {
     rows.push([buildRefreshButton(room)]);
+    rows.push([
+      {
+        text: `${BUTTONS.EXCLUSIONS} (${exclusionsCount})`,
+        callback_data: `${CALLBACK.EXCLUSIONS_PREFIX}${room.id}`,
+      },
+    ]);
     rows.push([
       {
         text: BUTTONS.DRAW,
@@ -646,6 +667,7 @@ export function buildRevealedRoomKeyboard(
 export function buildRoomCard(params: RoomCardParams): { text: string; keyboard: InlineKeyboardMarkup } {
   const { room, participant, botUsername, participantCount, mode } = params;
   const readyCount = params.readyCount ?? 0;
+  const exclusionsCount = params.exclusionsCount ?? 0;
   const budget = room.budget?.trim() || "նշված չէ";
   const eventDate = room.event_date?.trim();
   const antiWishlist = participant.anti_wishlist?.trim();
@@ -710,7 +732,13 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
       ? buildMatchedRoomKeyboard(room, participant.telegram_id, {
           giftStatus: participant.gift_status,
         })
-      : buildWaitingRoomKeyboard(room, participant.telegram_id, participantCount, botUsername);
+      : buildWaitingRoomKeyboard(
+          room,
+          participant.telegram_id,
+          participantCount,
+          botUsername,
+          exclusionsCount,
+        );
 
   return {
     text: lines.join("\n"),
@@ -935,6 +963,8 @@ export interface WaitingRoomDashboardParams {
   participants: readonly Participant[];
   viewerId: number;
   botUsername: string;
+  /** Number of exclusion pairs configured for the room. */
+  exclusionsCount?: number;
 }
 
 /** Dashboard shown when the user opens one of their waiting rooms from /mygames. */
@@ -965,7 +995,13 @@ export function buildWaitingRoomDashboard(params: WaitingRoomDashboardParams): {
 
   return {
     text: lines.join("\n"),
-    keyboard: buildWaitingRoomKeyboard(room, viewerId, participants.length, botUsername),
+    keyboard: buildWaitingRoomKeyboard(
+      room,
+      viewerId,
+      participants.length,
+      botUsername,
+      params.exclusionsCount ?? 0,
+    ),
   };
 }
 
@@ -1135,6 +1171,123 @@ export function buildAfterDeleteKeyboard(): InlineKeyboardMarkup {
 /** Confirmation shown when a non-creator leaves a waiting room. */
 export function buildLeftRoomText(room: Room): string {
   return `🚪 Դուք դուրս եք եկել <b>#${escapeHtml(room.code)}</b> խաղից։`;
+}
+
+// ---------------------------------------------------------------------------
+// Creator exclusion rules ("who cannot gift whom")
+// ---------------------------------------------------------------------------
+
+export const EXCLUSIONS_DASHBOARD_TEXT =
+  "⛔ <b>Բացառությունների կանոններ</b>\nՆշեք այն զույգերին, որոնք <b>չպետք է իրար նվեր գնեն</b> (օրինակ՝ ամուսիններ կամ քույր-եղբայր)․";
+
+export const ADD_EXCLUSION_STEP1_TEXT = "Ընտրեք առաջին մասնակցին․";
+
+function participantButtonName(fullName: string): string {
+  return truncate(fullName.trim() || "Անանուն մասնակից", 50);
+}
+
+function participantMessageName(fullName: string): string {
+  return escapeHtml(fullName.trim() || "Անանուն մասնակից");
+}
+
+export interface ExclusionsDashboardParams {
+  room: Room;
+  participants: readonly Participant[];
+  exclusions: readonly RoomExclusion[];
+}
+
+/** Creator screen listing all exclusion pairs with delete buttons. */
+export function buildExclusionsDashboard(params: ExclusionsDashboardParams): {
+  text: string;
+  keyboard: InlineKeyboardMarkup;
+} {
+  const { room, participants, exclusions } = params;
+  const participantsById = new Map(
+    participants.map((participant) => [participant.telegram_id, participant]),
+  );
+  const nameOf = (telegramId: number): string =>
+    participantsById.get(telegramId)?.full_name ?? "Անանուն մասնակից";
+
+  const lines = [EXCLUSIONS_DASHBOARD_TEXT];
+  if (exclusions.length === 0) {
+    lines.push("", "Դեռ բացառություններ չեն նշվել։");
+  } else {
+    lines.push("", "<b>Նշված բացառությունները՝</b>");
+    exclusions.forEach((exclusion, index) => {
+      lines.push(
+        `${index + 1}. ${participantMessageName(nameOf(exclusion.user_a_telegram_id))} ↔️ ${participantMessageName(
+          nameOf(exclusion.user_b_telegram_id),
+        )}`,
+      );
+    });
+  }
+
+  const rows: InlineKeyboardButton[][] = exclusions.map((exclusion) => {
+    const nameA = participantButtonName(nameOf(exclusion.user_a_telegram_id));
+    const nameB = participantButtonName(nameOf(exclusion.user_b_telegram_id));
+    return [
+      {
+        text: `🗑 ${nameA} ↔️ ${nameB}`,
+        callback_data: `${CALLBACK.DELETE_EXCLUSION_PREFIX}${exclusion.id}`,
+      },
+    ];
+  });
+
+  rows.push([
+    {
+      text: BUTTONS.ADD_EXCLUSION,
+      callback_data: `${CALLBACK.ADD_EXCLUSION_STEP1_PREFIX}${room.id}`,
+    },
+  ]);
+  rows.push([
+    {
+      text: BUTTONS.BACK_TO_GAME,
+      callback_data: `${CALLBACK.VIEW_ROOM_PREFIX}${room.id}`,
+    },
+  ]);
+
+  return { text: lines.join("\n"), keyboard: { inline_keyboard: rows } };
+}
+
+export function buildAddExclusionStep1Prompt(): string {
+  return ADD_EXCLUSION_STEP1_TEXT;
+}
+
+/** Keyboard listing every participant as the first member of the pair. */
+export function buildAddExclusionStep1Keyboard(
+  roomId: string,
+  participants: readonly Participant[],
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: participants.map((participant) => [
+      {
+        text: participantButtonName(participant.full_name),
+        callback_data: `${CALLBACK.ADD_EXCLUSION_STEP2_PREFIX}${roomId}_${participant.telegram_id}`,
+      },
+    ]),
+  };
+}
+
+export function buildAddExclusionStep2Prompt(userAFullName: string): string {
+  return `Ընտրեք երկրորդ մասնակցին, ում հետ <b>${escapeHtml(
+    userAFullName.trim() || "Անանուն մասնակից",
+  )}</b>-ը չպետք է զույգ կազմի․`;
+}
+
+/** Keyboard listing the participants that can be paired with `userA`. */
+export function buildAddExclusionStep2Keyboard(
+  roomId: string,
+  userATelegramId: number,
+  candidates: readonly Participant[],
+): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: candidates.map((participant) => [
+      {
+        text: participantButtonName(participant.full_name),
+        callback_data: `${CALLBACK.SAVE_EXCLUSION_PREFIX}${roomId}_${userATelegramId}_${participant.telegram_id}`,
+      },
+    ]),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1390,7 +1543,12 @@ export function buildCreateRoomKeyboard(): InlineKeyboardMarkup {
 export function buildRoomCardKeyboard(
   room: Room,
   viewerTelegramId: number,
-  options: { participantCount?: number; botUsername?: string; giftStatus?: GiftStatus } = {},
+  options: {
+    participantCount?: number;
+    botUsername?: string;
+    giftStatus?: GiftStatus;
+    exclusionsCount?: number;
+  } = {},
 ): InlineKeyboardMarkup {
   if (room.status === "revealed") {
     return buildRevealedRoomKeyboard(room, viewerTelegramId, options.participantCount ?? 0);
@@ -1405,6 +1563,7 @@ export function buildRoomCardKeyboard(
     viewerTelegramId,
     options.participantCount ?? 0,
     options.botUsername ?? "",
+    options.exclusionsCount ?? 0,
   );
 }
 

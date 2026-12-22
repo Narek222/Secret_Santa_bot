@@ -535,6 +535,7 @@ describe("editing wishlist, participants list and /cancel", () => {
       `participants_${room.id}`,
       `edit_anti_wishlist_${room.id}`,
       `view_room_${room.id}`,
+      `exclusions_${room.id}`,
       `draw_${room.id}`,
       `manage_users_${room.id}`,
       `confirm_delete_room_${room.id}`,

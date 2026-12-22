@@ -78,6 +78,11 @@ export type CallbackAction =
   | { type: "view_room"; roomId: string }
   | { type: "manage_users"; roomId: string }
   | { type: "remove_participant"; roomId: string; telegramId: number }
+  | { type: "exclusions"; roomId: string }
+  | { type: "delete_exclusion"; exclusionId: string }
+  | { type: "add_exclusion_step1"; roomId: string }
+  | { type: "add_exclusion_step2"; roomId: string; userAId: number }
+  | { type: "save_exclusion"; roomId: string; userAId: number; userBId: number }
   | { type: "confirm_delete_room"; roomId: string }
   | { type: "delete_room"; roomId: string }
   | { type: "leave_room"; roomId: string }
@@ -102,6 +107,8 @@ type RoomCallbackType =
   | "view_room"
   | "my_game"
   | "manage_users"
+  | "exclusions"
+  | "add_exclusion_step1"
   | "confirm_delete_room"
   | "delete_room"
   | "leave_room"
@@ -216,6 +223,53 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data.startsWith(CALLBACK.MANAGE_USERS_PREFIX)) {
     return roomCallbackAction("manage_users", data.slice(CALLBACK.MANAGE_USERS_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.EXCLUSIONS_PREFIX)) {
+    return roomCallbackAction("exclusions", data.slice(CALLBACK.EXCLUSIONS_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.DELETE_EXCLUSION_PREFIX)) {
+    const exclusionId = data.slice(CALLBACK.DELETE_EXCLUSION_PREFIX.length);
+    return isUuid(exclusionId)
+      ? { type: "delete_exclusion", exclusionId }
+      : { type: "unknown" };
+  }
+  if (data.startsWith(CALLBACK.ADD_EXCLUSION_STEP1_PREFIX)) {
+    return roomCallbackAction(
+      "add_exclusion_step1",
+      data.slice(CALLBACK.ADD_EXCLUSION_STEP1_PREFIX.length),
+    );
+  }
+  if (data.startsWith(CALLBACK.ADD_EXCLUSION_STEP2_PREFIX)) {
+    const parsed = parseRoomAndUserSuffix(
+      data.slice(CALLBACK.ADD_EXCLUSION_STEP2_PREFIX.length),
+    );
+    return parsed
+      ? { type: "add_exclusion_step2", roomId: parsed.roomId, userAId: parsed.telegramId }
+      : { type: "unknown" };
+  }
+  if (data.startsWith(CALLBACK.SAVE_EXCLUSION_PREFIX)) {
+    const suffix = data.slice(CALLBACK.SAVE_EXCLUSION_PREFIX.length);
+    const lastSeparator = suffix.lastIndexOf("_");
+    if (lastSeparator <= 0) {
+      return { type: "unknown" };
+    }
+    const beforeLast = suffix.slice(0, lastSeparator);
+    const rawUserB = suffix.slice(lastSeparator + 1);
+    const secondSeparator = beforeLast.lastIndexOf("_");
+    if (secondSeparator <= 0) {
+      return { type: "unknown" };
+    }
+    const roomId = beforeLast.slice(0, secondSeparator);
+    const rawUserA = beforeLast.slice(secondSeparator + 1);
+    if (!isUuid(roomId) || !/^\d+$/.test(rawUserA) || !/^\d+$/.test(rawUserB)) {
+      return { type: "unknown" };
+    }
+    const userAId = Number(rawUserA);
+    const userBId = Number(rawUserB);
+    if (!Number.isSafeInteger(userAId) || !Number.isSafeInteger(userBId)) {
+      return { type: "unknown" };
+    }
+    return { type: "save_exclusion", roomId, userAId, userBId };
   }
   if (data.startsWith(CALLBACK.REMOVE_PARTICIPANT_PREFIX)) {
     const parsed = parseRoomAndUserSuffix(data.slice(CALLBACK.REMOVE_PARTICIPANT_PREFIX.length));

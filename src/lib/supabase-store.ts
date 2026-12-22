@@ -11,6 +11,7 @@ import type {
   GiftStatus,
   Participant,
   Room,
+  RoomExclusion,
   RoomStatus,
   UserState,
   UserStateName,
@@ -229,6 +230,16 @@ export class SupabaseBotStore implements BotStore {
     if (error) {
       fail("removeParticipant", error);
     }
+
+    // Drop exclusions that referenced the removed participant.
+    const { error: exclusionsError } = await this.db
+      .from("room_exclusions")
+      .delete()
+      .eq("room_id", roomId)
+      .or(`user_a_telegram_id.eq.${telegramId},user_b_telegram_id.eq.${telegramId}`);
+    if (exclusionsError) {
+      fail("removeParticipant(exclusions)", exclusionsError);
+    }
   }
 
   async updateWishlist(roomId: string, telegramId: number, wishlist: string): Promise<void> {
@@ -294,6 +305,63 @@ export class SupabaseBotStore implements BotStore {
       .eq("room_id", roomId);
     if (error) {
       fail("clearAssignments", error);
+    }
+  }
+
+  // ---- exclusions ----------------------------------------------------------
+
+  async listExclusions(roomId: string): Promise<RoomExclusion[]> {
+    const { data, error } = await this.db
+      .from("room_exclusions")
+      .select("*")
+      .eq("room_id", roomId)
+      .order("created_at", { ascending: true });
+    if (error) {
+      fail("listExclusions", error);
+    }
+    return (data as RoomExclusion[] | null) ?? [];
+  }
+
+  async getExclusionById(exclusionId: string): Promise<RoomExclusion | null> {
+    const { data, error } = await this.db
+      .from("room_exclusions")
+      .select("*")
+      .eq("id", exclusionId)
+      .maybeSingle();
+    if (error) {
+      fail("getExclusionById", error);
+    }
+    return (data as RoomExclusion | null) ?? null;
+  }
+
+  async addExclusion(
+    roomId: string,
+    userATelegramId: number,
+    userBTelegramId: number,
+  ): Promise<void> {
+    const userA = Math.min(userATelegramId, userBTelegramId);
+    const userB = Math.max(userATelegramId, userBTelegramId);
+    const { error } = await this.db.from("room_exclusions").upsert(
+      {
+        room_id: roomId,
+        user_a_telegram_id: userA,
+        user_b_telegram_id: userB,
+      },
+      { onConflict: "room_id,user_a_telegram_id,user_b_telegram_id", ignoreDuplicates: true },
+    );
+    if (error) {
+      fail("addExclusion", error);
+    }
+  }
+
+  async removeExclusion(roomId: string, exclusionId: string): Promise<void> {
+    const { error } = await this.db
+      .from("room_exclusions")
+      .delete()
+      .eq("room_id", roomId)
+      .eq("id", exclusionId);
+    if (error) {
+      fail("removeExclusion", error);
     }
   }
 

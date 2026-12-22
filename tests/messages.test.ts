@@ -249,7 +249,7 @@ describe("buildRoomCard", () => {
     expect(card.text).toContain("https://t.me/SecretSantaBot?start=room_K7M2QX");
 
     const rows = card.keyboard.inline_keyboard;
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     expect(rows[0]?.[0]?.text).toBe(BUTTONS.SHARE_LINK);
     expect(rows[0]?.[0]?.url).toContain("https://t.me/share/url?url=");
     expect(rows[0]?.[0]?.url).toContain(encodeURIComponent(`https://t.me/SecretSantaBot?start=room_K7M2QX`));
@@ -264,8 +264,11 @@ describe("buildRoomCard", () => {
       { text: BUTTONS.EDIT_ANTI_WISHLIST, callback_data: `edit_anti_wishlist_${ROOM_ID}` },
     ]);
     expect(rows[3]).toEqual([{ text: BUTTONS.REFRESH, callback_data: `view_room_${ROOM_ID}` }]);
-    expect(rows[4]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
-    expect(rows[5]).toEqual([
+    expect(rows[4]).toEqual([
+      { text: `${BUTTONS.EXCLUSIONS} (0)`, callback_data: `exclusions_${ROOM_ID}` },
+    ]);
+    expect(rows[5]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
+    expect(rows[6]).toEqual([
       { text: BUTTONS.MANAGE_USERS, callback_data: `manage_users_${ROOM_ID}` },
       { text: BUTTONS.DELETE_ROOM, callback_data: `confirm_delete_room_${ROOM_ID}` },
     ]);

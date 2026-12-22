@@ -11,6 +11,7 @@ import type {
   GiftStatus,
   Participant,
   Room,
+  RoomExclusion,
   RoomStatus,
   UserState,
   UserStateName,
@@ -29,6 +30,7 @@ export class InMemoryBotStore implements BotStore {
   private readonly rooms = new Map<string, Room>();
   private readonly participants = new Map<string, Participant>();
   private readonly states = new Map<number, UserState>();
+  private readonly exclusions = new Map<string, RoomExclusion>();
 
   // ---- failure injection hooks for tests -----------------------------------
   /** Number of upcoming createRoom calls that should fail. */
@@ -49,6 +51,10 @@ export class InMemoryBotStore implements BotStore {
 
   allStates(): UserState[] {
     return [...this.states.values()];
+  }
+
+  allExclusions(): RoomExclusion[] {
+    return [...this.exclusions.values()];
   }
 
   // ---- rooms ---------------------------------------------------------------
@@ -116,6 +122,11 @@ export class InMemoryBotStore implements BotStore {
         this.participants.delete(key);
       }
     }
+    for (const [exclusionId, exclusion] of this.exclusions) {
+      if (exclusion.room_id === roomId) {
+        this.exclusions.delete(exclusionId);
+      }
+    }
     for (const [telegramId, state] of this.states) {
       if (state.active_room_id === roomId) {
         // Mirrors ON DELETE SET NULL of user_states.active_room_id.
@@ -178,6 +189,15 @@ export class InMemoryBotStore implements BotStore {
 
   async removeParticipant(roomId: string, telegramId: number): Promise<void> {
     this.participants.delete(participantKey(roomId, telegramId));
+    for (const [exclusionId, exclusion] of this.exclusions) {
+      if (
+        exclusion.room_id === roomId &&
+        (exclusion.user_a_telegram_id === telegramId ||
+          exclusion.user_b_telegram_id === telegramId)
+      ) {
+        this.exclusions.delete(exclusionId);
+      }
+    }
   }
 
   async updateWishlist(roomId: string, telegramId: number, wishlist: string): Promise<void> {
@@ -230,6 +250,53 @@ export class InMemoryBotStore implements BotStore {
       if (participant.room_id === roomId) {
         this.participants.set(key, { ...participant, target_telegram_id: null });
       }
+    }
+  }
+
+  // ---- exclusions ----------------------------------------------------------
+
+  async listExclusions(roomId: string): Promise<RoomExclusion[]> {
+    return [...this.exclusions.values()]
+      .filter((exclusion) => exclusion.room_id === roomId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .map((exclusion) => ({ ...exclusion }));
+  }
+
+  async getExclusionById(exclusionId: string): Promise<RoomExclusion | null> {
+    const exclusion = this.exclusions.get(exclusionId);
+    return exclusion ? { ...exclusion } : null;
+  }
+
+  async addExclusion(
+    roomId: string,
+    userATelegramId: number,
+    userBTelegramId: number,
+  ): Promise<void> {
+    const userA = Math.min(userATelegramId, userBTelegramId);
+    const userB = Math.max(userATelegramId, userBTelegramId);
+    const alreadyExists = [...this.exclusions.values()].some(
+      (exclusion) =>
+        exclusion.room_id === roomId &&
+        exclusion.user_a_telegram_id === userA &&
+        exclusion.user_b_telegram_id === userB,
+    );
+    if (alreadyExists) {
+      return;
+    }
+    const exclusion: RoomExclusion = {
+      id: randomUUID(),
+      room_id: roomId,
+      user_a_telegram_id: userA,
+      user_b_telegram_id: userB,
+      created_at: new Date().toISOString(),
+    };
+    this.exclusions.set(exclusion.id, exclusion);
+  }
+
+  async removeExclusion(roomId: string, exclusionId: string): Promise<void> {
+    const exclusion = this.exclusions.get(exclusionId);
+    if (exclusion && exclusion.room_id === roomId) {
+      this.exclusions.delete(exclusionId);
     }
   }
 

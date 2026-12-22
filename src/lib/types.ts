@@ -47,3 +47,15 @@ export interface UserState {
   target_user_id: number | null;
   updated_at: string;
 }
+
+/**
+ * A mutual exclusion between two participants of a room.
+ * Stored normalized as min(telegram_id), max(telegram_id) so the pair is unique.
+ */
+export interface RoomExclusion {
+  id: string;
+  room_id: string;
+  user_a_telegram_id: number;
+  user_b_telegram_id: number;
+  created_at: string;
+}

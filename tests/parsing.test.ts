@@ -110,6 +110,11 @@ describe("parseCallbackData", () => {
     });
     expect(parseCallbackData("cancel_state")).toEqual({ type: "cancel_state" });
     expect(parseCallbackData("cancel_anon")).toEqual({ type: "cancel_anon" });
+    expect(parseCallbackData(`qr_invite_${ROOM_ID}`)).toEqual({
+      type: "qr_invite",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData("delete_msg")).toEqual({ type: "delete_msg" });
   });
 
   it("rejects unknown actions and malformed room ids", () => {
@@ -133,6 +138,8 @@ describe("parseCallbackData", () => {
       `confirm_delete_room_${ROOM_ID}`,
       `delete_room_${ROOM_ID}`,
       `leave_room_${ROOM_ID}`,
+      `qr_invite_${ROOM_ID}`,
+      "delete_msg",
     ];
     for (const payload of payloads) {
       expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(64);

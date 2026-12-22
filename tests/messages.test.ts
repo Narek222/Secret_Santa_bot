@@ -272,6 +272,7 @@ describe("buildRoomCard", () => {
     });
     expect(callbackData(keyboard)).toEqual([
       expect.stringContaining("https://t.me/share/url?url="),
+      `qr_invite_${ROOM_ID}`,
       `edit_wishlist_${ROOM_ID}`,
       `participants_${ROOM_ID}`,
       `leave_room_${ROOM_ID}`,

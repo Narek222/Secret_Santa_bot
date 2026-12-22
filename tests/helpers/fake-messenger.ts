@@ -13,6 +13,18 @@ export interface EditedMessage {
   keyboard?: OutgoingKeyboard;
 }
 
+export interface SentPhoto {
+  chatId: number;
+  photo: string;
+  caption?: string;
+  keyboard?: OutgoingKeyboard;
+}
+
+export interface DeletedMessage {
+  chatId: number;
+  messageId: number;
+}
+
 export interface CallbackAnswer {
   callbackQueryId: string;
   text?: string;
@@ -22,6 +34,8 @@ export interface CallbackAnswer {
 /** Records every outgoing Telegram call and can simulate delivery failures. */
 export class FakeMessenger implements Messenger {
   readonly sent: SentMessage[] = [];
+  readonly photos: SentPhoto[] = [];
+  readonly deleted: DeletedMessage[] = [];
   readonly edited: EditedMessage[] = [];
   readonly answers: CallbackAnswer[] = [];
 
@@ -33,6 +47,27 @@ export class FakeMessenger implements Messenger {
       throw new Error(`sendMessage failed for chat ${chatId}`);
     }
     this.sent.push({ chatId, text, ...(keyboard ? { keyboard } : {}) });
+  }
+
+  async sendPhoto(
+    chatId: number,
+    photo: string,
+    caption?: string,
+    keyboard?: OutgoingKeyboard,
+  ): Promise<void> {
+    if (this.failingChatIds.has(chatId)) {
+      throw new Error(`sendPhoto failed for chat ${chatId}`);
+    }
+    this.photos.push({
+      chatId,
+      photo,
+      ...(caption ? { caption } : {}),
+      ...(keyboard ? { keyboard } : {}),
+    });
+  }
+
+  async deleteMessage(chatId: number, messageId: number): Promise<void> {
+    this.deleted.push({ chatId, messageId });
   }
 
   async editOrSendMessage(
@@ -75,6 +110,8 @@ export class FakeMessenger implements Messenger {
   /** Resets recorded calls (keeps failure configuration). */
   clear(): void {
     this.sent.length = 0;
+    this.photos.length = 0;
+    this.deleted.length = 0;
     this.edited.length = 0;
     this.answers.length = 0;
   }

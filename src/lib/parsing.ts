@@ -77,6 +77,8 @@ export type CallbackAction =
   | { type: "anon_to_santa"; roomId: string; santaTelegramId: number }
   | { type: "cancel_state" }
   | { type: "cancel_anon" }
+  | { type: "qr_invite"; roomId: string }
+  | { type: "delete_msg" }
   | { type: "unknown" };
 
 type RoomCallbackType =
@@ -90,7 +92,8 @@ type RoomCallbackType =
   | "confirm_delete_room"
   | "delete_room"
   | "leave_room"
-  | "anon_to_recipient";
+  | "anon_to_recipient"
+  | "qr_invite";
 
 function roomCallbackAction<T extends RoomCallbackType>(
   type: T,
@@ -133,6 +136,12 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data === CALLBACK.CANCEL_ANON) {
     return { type: "cancel_anon" };
+  }
+  if (data === CALLBACK.DELETE_MSG) {
+    return { type: "delete_msg" };
+  }
+  if (data.startsWith(CALLBACK.QR_INVITE_PREFIX)) {
+    return roomCallbackAction("qr_invite", data.slice(CALLBACK.QR_INVITE_PREFIX.length));
   }
   if (data.startsWith(CALLBACK.MY_GAME_PREFIX)) {
     return roomCallbackAction("my_game", data.slice(CALLBACK.MY_GAME_PREFIX.length));

@@ -45,6 +45,8 @@ export const CALLBACK = {
   ANON_TO_SANTA_PREFIX: "anon_to_santa_",
   CANCEL_STATE: "cancel_state",
   CANCEL_ANON: "cancel_anon",
+  QR_INVITE_PREFIX: "qr_invite_",
+  DELETE_MSG: "delete_msg",
 } as const;
 
 /** Deep-link payload prefix used in https://t.me/<bot>?start=room_<CODE>. */

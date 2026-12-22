@@ -34,6 +34,7 @@ export const BUTTONS = {
   MY_GAMES: "🎮 Իմ խաղերը",
   HOW_TO_PLAY: "ℹ️ Ինչպես խաղալ",
   SHARE_LINK: "📤 Կիսվել հղումով",
+  QR_INVITE: "📲 QR Հրավեր",
   EDIT_WISHLIST: "✏️ Փոխել ցանկությունը",
   EDIT_MY_WISHLIST: "✏️ Փոխել իմ ցանկությունը",
   PARTICIPANTS: "👥 Մասնակիցներ",
@@ -53,6 +54,7 @@ export const BUTTONS = {
   CONFIRM_DELETE: "✅ Այո, ջնջել",
   CANCEL_DELETE: "🔙 Չեղարկել",
   START_NOW: "🎅 Սկսել հիմա",
+  DELETE_MSG: "🗑 Փակել",
 } as const;
 
 const SHARE_TEXT = "Միացիր մեր Գաղտնի Սանտա խաղին 🎅🎁";
@@ -84,6 +86,7 @@ export const ALERTS = {
     "Անանուն հաղորդագրություն կարող եք ուղարկել միայն այն բանից հետո, երբ զույգերը բաշխված կլինեն։",
   ANON_TARGET_NOT_FOUND: "Չհաջողվեց գտնել հասցեատիրոջը։",
   ANON_NOT_RECIPIENT: "Այս հաղորդագրությանը կարող է պատասխանել միայն ստացողը։",
+  PREPARING_QR: "🎨 Պատրաստում ենք QR հրավերը...",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -94,6 +97,9 @@ export const NON_TEXT_MESSAGE_TEXT = "🤔 Խնդրում ենք ուղարկե�
 
 export const GENERIC_ERROR_TEXT =
   "😔 Ցավոք, ինչ-որ բան սխալ գնաց։ Խնդրում ենք փորձել մի փոքր ուշ։";
+
+export const QR_INVITE_FAILED_TEXT =
+  "😔 Չհաջողվեց ուղարկել QR հրավերը։ Փորձիր կրկին։";
 
 export const UNKNOWN_COMMAND_TEXT =
   "🤔 Այս հրամանը չեմ ճանաչում։ Օգնության համար ուղարկեք /help։";
@@ -419,7 +425,13 @@ export function buildWaitingRoomKeyboard(
 ): InlineKeyboardMarkup {
   const inviteLink = buildInviteLink(botUsername, room.code);
   const rows: InlineKeyboardButton[][] = [
-    [buildShareButton(inviteLink)],
+    [
+      buildShareButton(inviteLink),
+      {
+        text: BUTTONS.QR_INVITE,
+        callback_data: `${CALLBACK.QR_INVITE_PREFIX}${room.id}`,
+      },
+    ],
     [
       {
         text: BUTTONS.EDIT_WISHLIST,
@@ -1002,6 +1014,24 @@ export function buildRoomCardKeyboard(
     options.participantCount ?? 0,
     options.botUsername ?? "",
   );
+}
+
+/** Caption shown under the generated QR invite photo. */
+export function buildQrInviteCaption(room: Room, botUsername: string): string {
+  const inviteLink = buildInviteLink(botUsername, room.code);
+  return [
+    `🎄 <b>Գաղտնի Սանտա — Խաղ #${escapeHtml(room.code)}</b>`,
+    "",
+    "📲 Ցույց տուր այս QR կոդը ընկերներիդ կամ ուղարկիր նրանց՝ խաղին արագ միանալու համար։",
+    `🔗 Հղում՝ <code>${escapeHtml(inviteLink)}</code>`,
+  ].join("\n");
+}
+
+/** Inline keyboard attached to the QR invite photo. */
+export function buildQrInviteKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [[{ text: BUTTONS.DELETE_MSG, callback_data: CALLBACK.DELETE_MSG }]],
+  };
 }
 
 /** Keyboard under the participants list with a button back to the room card. */

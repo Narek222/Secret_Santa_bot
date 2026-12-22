@@ -337,6 +337,7 @@ describe("deep-link joining", () => {
     expect(card?.text).toContain(`https://t.me/${BOT_USERNAME}?start=room_${room.code}`);
     expect(keyboardActions(card?.keyboard)).toEqual([
       expect.stringContaining("https://t.me/share/url?url="),
+      `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
       `leave_room_${room.id}`,
@@ -346,7 +347,7 @@ describe("deep-link joining", () => {
       ? (card?.keyboard as { inline_keyboard: Array<Array<{ text: string }>> }).inline_keyboard
       : [];
     expect(rows.map((row) => row.map((button) => button.text))).toEqual([
-      ["📤 Կիսվել հղումով"],
+      ["📤 Կիսվել հղումով", "📲 QR Հրավեր"],
       ["✏️ Փոխել ցանկությունը", "👥 Մասնակիցներ (2)"],
       ["🚪 Դուրս գալ խաղից", "🔄 Թարմացնել"],
     ]);
@@ -493,6 +494,7 @@ describe("editing wishlist, participants list and /cancel", () => {
     expect(card?.text).toContain(`https://t.me/${BOT_USERNAME}?start=room_${room.code}`);
     expect(keyboardActions(card?.keyboard)).toEqual([
       expect.stringContaining("https://t.me/share/url?url="),
+      `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
       `view_room_${room.id}`,
@@ -508,6 +510,7 @@ describe("editing wishlist, participants list and /cancel", () => {
     await bot.handleUpdate(callbackPress(KAREN, `back_${room.id}`, { messageId: 777 }));
     expect(keyboardActions(messenger.lastEdited()?.keyboard)).toEqual([
       expect.stringContaining("https://t.me/share/url?url="),
+      `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
       `leave_room_${room.id}`,
@@ -1036,5 +1039,51 @@ describe("group chats and unsupported input", () => {
 
     await bot.handleUpdate(callbackPress(ANI, "draw_not-a-uuid"));
     expect(messenger.lastAnswer()?.text).toBe(ALERTS.UNKNOWN_ACTION);
+  });
+
+  it("sends the QR invite photo and deletes it when the close button is pressed", async () => {
+    const previousAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = "https://example.com";
+    try {
+      const { bot, store, messenger } = createBot();
+      const room = await createRoomAs(bot, store);
+      await finishCreatorSetup(bot);
+      messenger.clear();
+
+      const qrPress = callbackPress(ANI, `qr_invite_${room.id}`);
+      await bot.handleUpdate(qrPress);
+
+      expect(messenger.lastAnswer()).toEqual({
+        callbackQueryId: callbackIdOf(qrPress),
+        text: ALERTS.PREPARING_QR,
+      });
+
+      const photo = messenger.photos[0];
+      expect(photo?.chatId).toBe(ANI.id);
+      expect(photo?.photo).toMatch(
+        new RegExp(`^https://example\\.com/api/qr/${room.code}\\?t=\\d+$`),
+      );
+      expect(photo?.caption).toContain(`🎄 <b>Գաղտնի Սանտա — Խաղ #${room.code}</b>`);
+      expect(photo?.caption).toContain(
+        `🔗 Հղում՝ <code>https://t.me/${BOT_USERNAME}?start=room_${room.code}</code>`,
+      );
+      expect(photo?.keyboard).toEqual({
+        inline_keyboard: [[{ text: "🗑 Փակել", callback_data: "delete_msg" }]],
+      });
+
+      const deletePress = callbackPress(ANI, "delete_msg", { messageId: 777 });
+      await bot.handleUpdate(deletePress);
+
+      expect(messenger.deleted).toEqual([{ chatId: ANI.id, messageId: 777 }]);
+      expect(messenger.lastAnswer()).toEqual({
+        callbackQueryId: callbackIdOf(deletePress),
+      });
+    } finally {
+      if (previousAppUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = previousAppUrl;
+      }
+    }
   });
 });

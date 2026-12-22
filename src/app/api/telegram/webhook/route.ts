@@ -22,7 +22,22 @@ function accepted(): NextResponse {
   return NextResponse.json({ ok: true });
 }
 
-function createBot(): SecretSantaBot {
+function resolveBaseUrl(request: Request): string {
+  const requestUrl = new URL(request.url);
+  const firstValue = (value: string | null): string | null => {
+    const first = value?.split(",")[0]?.trim();
+    return first ? first : null;
+  };
+  const host =
+    firstValue(request.headers.get("x-forwarded-host")) ??
+    request.headers.get("host") ??
+    requestUrl.host;
+  const protocol =
+    firstValue(request.headers.get("x-forwarded-proto")) ?? requestUrl.protocol.replace(/:$/, "");
+  return `${protocol}://${host}`;
+}
+
+function createBot(publicBaseUrl?: string): SecretSantaBot {
   // Built per request so missing environment variables fail inside the
   // try/catch below (and never at module import / build time).
   const store = new SupabaseBotStore(getSupabaseAdmin());
@@ -32,6 +47,7 @@ function createBot(): SecretSantaBot {
     store,
     messenger,
     botUsername: env.getTelegramBotUsername(),
+    ...(publicBaseUrl ? { publicBaseUrl } : {}),
   });
 }
 
@@ -81,7 +97,7 @@ export async function POST(request: Request): Promise<Response> {
   // 3. Process the update. The bot itself never throws, but guard anyway so
   //    Telegram always receives HTTP 200.
   try {
-    const bot = createBot();
+    const bot = createBot(resolveBaseUrl(request));
     await bot.handleUpdate(update);
   } catch (error) {
     logger.error("Unhandled error while processing a Telegram update", error, {

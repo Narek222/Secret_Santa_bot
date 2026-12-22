@@ -55,6 +55,8 @@ import {
   buildMyGamesList,
   buildOpenBotKeyboard,
   buildParticipantsList,
+  buildQrInviteCaption,
+  buildQrInviteKeyboard,
   buildRecipientToSantaMessage,
   buildReplyToSantaKeyboard,
   buildResumeBudgetPrompt,
@@ -78,6 +80,7 @@ import {
   GROUP_START_HINT_TEXT,
   HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
+  QR_INVITE_FAILED_TEXT,
   ROOM_CONTEXT_LOST_TEXT,
   ROOM_DELETED_SUCCESS_TEXT,
   UNKNOWN_COMMAND_TEXT,
@@ -110,6 +113,8 @@ export interface BotDependencies {
   messenger: Messenger;
   /** Bot username without "@". Used to build invite links. */
   botUsername: string;
+  /** Optional public origin used to build QR image URLs (e.g. https://app.example.com). */
+  publicBaseUrl?: string;
 }
 
 interface PlannedAssignment {
@@ -129,11 +134,13 @@ export class SecretSantaBot {
   private readonly store: BotStore;
   private readonly messenger: Messenger;
   private readonly botUsername: string;
+  private readonly publicBaseUrl: string | null;
 
   constructor(deps: BotDependencies) {
     this.store = deps.store;
     this.messenger = deps.messenger;
     this.botUsername = deps.botUsername.replace(/^@+/, "");
+    this.publicBaseUrl = deps.publicBaseUrl?.trim().replace(/\/+$/, "") || null;
   }
 
   // -------------------------------------------------------------------------
@@ -738,12 +745,89 @@ export class SecretSantaBot {
       case "cancel_anon":
         await this.handleCancelState(cbq, from, chat.id);
         return;
+      case "qr_invite":
+        await this.handleQrInvite(cbq, from, chat.id, action.roomId);
+        return;
+      case "delete_msg":
+        await this.handleDeleteMessage(cbq, chat.id, message.message_id);
+        return;
       default:
         await this.messenger.answerCallbackQuery(cbq.id, {
           text: ALERTS.UNKNOWN_ACTION,
           showAlert: true,
         });
     }
+  }
+
+  private async handleQrInvite(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+
+    const participant = await this.store.getParticipant(room.id, from.id);
+    if (!participant) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id, { text: ALERTS.PREPARING_QR });
+
+    const photoUrl = `${this.resolveQrBaseUrl()}/api/qr/${encodeURIComponent(room.code)}?t=${Date.now()}`;
+    try {
+      await this.messenger.sendPhoto(
+        chatId,
+        photoUrl,
+        buildQrInviteCaption(room, this.botUsername),
+        buildQrInviteKeyboard(),
+      );
+    } catch (error) {
+      logger.warn("Failed to send the QR invite photo", {
+        roomId: room.id,
+        chatId,
+        reason: errorMessage(error),
+      });
+      await this.safelySendMessage(chatId, QR_INVITE_FAILED_TEXT);
+    }
+  }
+
+  private async handleDeleteMessage(
+    cbq: TelegramCallbackQuery,
+    chatId: number,
+    messageId: number,
+  ): Promise<void> {
+    try {
+      await this.messenger.deleteMessage(chatId, messageId);
+    } catch (error) {
+      logger.warn("Failed to delete the QR invite photo", {
+        chatId,
+        messageId,
+        reason: errorMessage(error),
+      });
+    }
+    await this.messenger.answerCallbackQuery(cbq.id);
+  }
+
+  private resolveQrBaseUrl(): string {
+    if (this.publicBaseUrl) {
+      return this.publicBaseUrl;
+    }
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+    if (appUrl) {
+      return appUrl.replace(/\/+$/, "");
+    }
+    const vercelUrl = process.env.VERCEL_URL?.trim();
+    if (vercelUrl) {
+      const withoutProtocol = vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+      return `https://${withoutProtocol}`;
+    }
+    return "";
   }
 
   private async handleEditWishlist(

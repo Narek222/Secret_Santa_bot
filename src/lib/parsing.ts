@@ -5,6 +5,7 @@
 
 import { CALLBACK, ROOM_DEEPLINK_PREFIX } from "./constants";
 import { normalizeRoomCode } from "./codes";
+import type { QuickQuestionTopic } from "./types";
 
 export interface ParsedCommand {
   /** Command name without the slash, lowercased (e.g. "start"). */
@@ -65,6 +66,13 @@ export type CallbackAction =
   | { type: "my_game"; roomId: string }
   | { type: "draw"; roomId: string }
   | { type: "edit_wishlist"; roomId: string }
+  | { type: "edit_anti_wishlist"; roomId: string }
+  | { type: "skip_event_date" }
+  | { type: "gift_ready"; roomId: string }
+  | { type: "gift_reset"; roomId: string }
+  | { type: "quick_question"; roomId: string; topic: QuickQuestionTopic }
+  | { type: "confirm_reveal"; roomId: string }
+  | { type: "reveal_santas"; roomId: string }
   | { type: "participants"; roomId: string }
   | { type: "back"; roomId: string }
   | { type: "view_room"; roomId: string }
@@ -84,6 +92,11 @@ export type CallbackAction =
 type RoomCallbackType =
   | "draw"
   | "edit_wishlist"
+  | "edit_anti_wishlist"
+  | "gift_ready"
+  | "gift_reset"
+  | "confirm_reveal"
+  | "reveal_santas"
   | "participants"
   | "back"
   | "view_room"
@@ -134,6 +147,9 @@ export function parseCallbackData(data: string): CallbackAction {
   if (data === CALLBACK.CANCEL_STATE) {
     return { type: "cancel_state" };
   }
+  if (data === CALLBACK.SKIP_EVENT_DATE) {
+    return { type: "skip_event_date" };
+  }
   if (data === CALLBACK.CANCEL_ANON) {
     return { type: "cancel_anon" };
   }
@@ -151,6 +167,43 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data.startsWith(CALLBACK.EDIT_WISHLIST_PREFIX)) {
     return roomCallbackAction("edit_wishlist", data.slice(CALLBACK.EDIT_WISHLIST_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.EDIT_ANTI_WISHLIST_PREFIX)) {
+    return roomCallbackAction(
+      "edit_anti_wishlist",
+      data.slice(CALLBACK.EDIT_ANTI_WISHLIST_PREFIX.length),
+    );
+  }
+  if (data.startsWith(CALLBACK.GIFT_READY_PREFIX)) {
+    return roomCallbackAction("gift_ready", data.slice(CALLBACK.GIFT_READY_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.GIFT_RESET_PREFIX)) {
+    return roomCallbackAction("gift_reset", data.slice(CALLBACK.GIFT_RESET_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.CONFIRM_REVEAL_PREFIX)) {
+    return roomCallbackAction(
+      "confirm_reveal",
+      data.slice(CALLBACK.CONFIRM_REVEAL_PREFIX.length),
+    );
+  }
+  if (data.startsWith(CALLBACK.REVEAL_SANTAS_PREFIX)) {
+    return roomCallbackAction("reveal_santas", data.slice(CALLBACK.REVEAL_SANTAS_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.QUICK_QUESTION_PREFIX)) {
+    const suffix = data.slice(CALLBACK.QUICK_QUESTION_PREFIX.length);
+    const separator = suffix.lastIndexOf("_");
+    if (separator <= 0) {
+      return { type: "unknown" };
+    }
+    const roomId = suffix.slice(0, separator);
+    const topic = suffix.slice(separator + 1);
+    if (
+      !isUuid(roomId) ||
+      (topic !== "color" && topic !== "sweets" && topic !== "size" && topic !== "hobby")
+    ) {
+      return { type: "unknown" };
+    }
+    return { type: "quick_question", roomId, topic };
   }
   if (data.startsWith(CALLBACK.PARTICIPANTS_PREFIX)) {
     return roomCallbackAction("participants", data.slice(CALLBACK.PARTICIPANTS_PREFIX.length));

@@ -33,6 +33,7 @@ function makeRoom(overrides: Partial<Room> = {}): Room {
     code: "K7M2QX",
     creator_id: 1,
     budget: "5,000 - 10,000 դրամ",
+    event_date: null,
     status: "waiting",
     created_at: "2026-12-01T10:00:00.000Z",
     ...overrides,
@@ -47,6 +48,8 @@ function makeParticipant(overrides: Partial<Participant> = {}): Participant {
     full_name: "Անի Պետրոսյան",
     username: "ani_p",
     wishlist: "Գիրք և տաք շարֆ",
+    anti_wishlist: null,
+    gift_status: "preparing",
     target_telegram_id: null,
     joined_at: "2026-12-01T10:00:00.000Z",
     ...overrides,
@@ -246,7 +249,7 @@ describe("buildRoomCard", () => {
     expect(card.text).toContain("https://t.me/SecretSantaBot?start=room_K7M2QX");
 
     const rows = card.keyboard.inline_keyboard;
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows[0]?.[0]?.text).toBe(BUTTONS.SHARE_LINK);
     expect(rows[0]?.[0]?.url).toContain("https://t.me/share/url?url=");
     expect(rows[0]?.[0]?.url).toContain(encodeURIComponent(`https://t.me/SecretSantaBot?start=room_K7M2QX`));
@@ -257,9 +260,12 @@ describe("buildRoomCard", () => {
     ]);
     expect(rows[1]?.[0]?.callback_data).toBe(`edit_wishlist_${ROOM_ID}`);
     expect(rows[1]?.[1]?.callback_data).toBe(`participants_${ROOM_ID}`);
-    expect(rows[2]).toEqual([{ text: BUTTONS.REFRESH, callback_data: `view_room_${ROOM_ID}` }]);
-    expect(rows[3]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
-    expect(rows[4]).toEqual([
+    expect(rows[2]).toEqual([
+      { text: BUTTONS.EDIT_ANTI_WISHLIST, callback_data: `edit_anti_wishlist_${ROOM_ID}` },
+    ]);
+    expect(rows[3]).toEqual([{ text: BUTTONS.REFRESH, callback_data: `view_room_${ROOM_ID}` }]);
+    expect(rows[4]).toEqual([{ text: BUTTONS.DRAW, callback_data: `draw_${ROOM_ID}` }]);
+    expect(rows[5]).toEqual([
       { text: BUTTONS.MANAGE_USERS, callback_data: `manage_users_${ROOM_ID}` },
       { text: BUTTONS.DELETE_ROOM, callback_data: `confirm_delete_room_${ROOM_ID}` },
     ]);
@@ -275,6 +281,7 @@ describe("buildRoomCard", () => {
       `qr_invite_${ROOM_ID}`,
       `edit_wishlist_${ROOM_ID}`,
       `participants_${ROOM_ID}`,
+      `edit_anti_wishlist_${ROOM_ID}`,
       `leave_room_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
     ]);
@@ -312,10 +319,14 @@ describe("buildRoomCard", () => {
     expect(card.text).toContain("🎲 Այս խաղի զույգերը բաշխված են։");
     expect(card.text).toContain("👥 Մասնակիցներ՝ 3");
     expect(card.text).not.toContain("https://t.me/");
+    expect(card.text).toContain("📊 Պատրաստ նվերներ՝ 0/3");
     expect(callbackData(card.keyboard)).toEqual([
       `anon_to_recipient_${ROOM_ID}`,
       `edit_wishlist_${ROOM_ID}`,
+      `edit_anti_wishlist_${ROOM_ID}`,
+      `gift_ready_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
+      `confirm_reveal_${ROOM_ID}`,
       `confirm_delete_room_${ROOM_ID}`,
     ]);
 
@@ -329,6 +340,8 @@ describe("buildRoomCard", () => {
     expect(callbackData(memberCard.keyboard)).toEqual([
       `anon_to_recipient_${ROOM_ID}`,
       `edit_wishlist_${ROOM_ID}`,
+      `edit_anti_wishlist_${ROOM_ID}`,
+      `gift_ready_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
     ]);
   });

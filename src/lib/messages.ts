@@ -12,8 +12,10 @@
 import { buildInviteLink } from "./codes";
 import {
   ANON_MESSAGE_MAX_LENGTH,
+  ANTI_WISHLIST_MAX_LENGTH,
   BUDGET_MAX_LENGTH,
   CALLBACK,
+  EVENT_DATE_MAX_LENGTH,
   PARTICIPANTS_LIST_LIMIT,
   WISHLIST_MAX_LENGTH,
 } from "./constants";
@@ -23,7 +25,12 @@ import type {
   InlineKeyboardMarkup,
   ReplyKeyboardMarkup,
 } from "./telegram";
-import type { Participant, Room } from "./types";
+import type {
+  GiftStatus,
+  Participant,
+  QuickQuestionTopic,
+  Room,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Button labels
@@ -37,6 +44,17 @@ export const BUTTONS = {
   QR_INVITE: "📲 QR Հրավեր",
   EDIT_WISHLIST: "✏️ Փոխել ցանկությունը",
   EDIT_MY_WISHLIST: "✏️ Փոխել իմ ցանկությունը",
+  EDIT_ANTI_WISHLIST: "🚫 Ինչ չնվիրել",
+  SKIP_EVENT_DATE: "⏭ Բաց թողնել",
+  GIFT_READY: "🎁 Նվերը պատրաստ է",
+  GIFT_STATUS_CHANGE: "↩️ Փոխել կարգավիճակը",
+  CONFIRM_REVEAL: "🎭 Բացահայտել Սանտաներին",
+  CONFIRM_REVEAL_YES: "✅ Այո, բացահայտել",
+  CANCEL_REVEAL: "🔙 Չեղարկել",
+  QUICK_COLOR: "🎨 Սիրելի գույնը",
+  QUICK_SWEETS: "🍫 Քաղցրավենիք սիրո՞ւմ ես",
+  QUICK_SIZE: "👕 Հագուստի չափսը",
+  QUICK_HOBBY: "📚 Հոբբի / Հետաքրքրություններ",
   PARTICIPANTS: "👥 Մասնակիցներ",
   DRAW: "🎲 Բաժանել զույգերին",
   REMOVE_PARTICIPANT: "❌ Հեռացնել",
@@ -87,6 +105,12 @@ export const ALERTS = {
   ANON_TARGET_NOT_FOUND: "Չհաջողվեց գտնել հասցեատիրոջը։",
   ANON_NOT_RECIPIENT: "Այս հաղորդագրությանը կարող է պատասխանել միայն ստացողը։",
   PREPARING_QR: "🎨 Պատրաստում ենք QR հրավերը...",
+  GAME_ALREADY_REVEALED: "🎭 Սանտաներն արդեն բացահայտված են։",
+  ONLY_CREATOR_CAN_REVEAL: "Միայն խաղի ստեղծողը կարող է բացահայտել Սանտաներին։",
+  REVEAL_ONLY_AFTER_DRAW:
+    "Սանտաներին կարող եք բացահայտել միայն այն բանից հետո, երբ զույգերը բաշխված կլինեն։",
+  GIFT_ONLY_AFTER_DRAW:
+    "Նվերի կարգավիճակը հասանելի է միայն այն բանից հետո, երբ զույգերը բաշխված կլինեն։",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -119,6 +143,21 @@ export const BUDGET_EMPTY_TEXT =
 export const WISHLIST_EMPTY_TEXT =
   "📝 Ցանկությունը չի կարող դատարկ լինել։ Գրեք, թե ինչ նվեր կցանկանայիք ստանալ։";
 
+export const ANTI_WISHLIST_EMPTY_TEXT =
+  "🚫 Չնվիրել ցանկությունը չի կարող դատարկ լինել։ Գրեք, թե ինչ նվերներ չեք ցանկանում ստանալ։";
+
+export const EVENT_DATE_EMPTY_TEXT =
+  "📅 Միջոցառման օրը չի կարող դատարկ լինել։ Գրեք օրը և ժամը (օրինակ՝ Դեկտեմբերի 30, 19:00) կամ սեղմեք «⏭ Բաց թողնել»։";
+
+export const CANCEL_EVENT_DATE_TEXT =
+  "❌ Միջոցառման օրվա նշումը չեղարկված է։";
+
+export const CANCEL_ANTI_WISHLIST_TEXT =
+  "❌ «Ինչ չնվիրել» ցանկության լրացումը չեղարկված է։";
+
+export const QUICK_QUESTION_SENT_TEXT =
+  "✅ Ձեր անանուն հարցն ուղարկված է ստացողին։";
+
 export const GAME_NOT_READY_TEXT =
   "⏳ Այս խաղը դեռ պատրաստ չէ․ ստեղծողը դեռ չի նշել նվերի բյուջեն։ Փորձեք մի փոքր ուշ։";
 
@@ -138,7 +177,7 @@ export const DRAW_FAILED_ROLLBACK_TEXT =
   "😔 Ցավոք, զույգերը բաշխելիս սխալ տեղի ունեցավ։ Խաղը վերադարձվել է նախկին վիճակին, այնպես որ կարող եք կրկին սեղմել «🎲 Բաժանել զույգերին» կոճակը։";
 
 export const ANON_TO_RECIPIENT_PROMPT =
-  "✉️ <b>Անանուն հաղորդագրություն ստացողին</b>\n\nԳրեք ձեր հարցը կամ հաղորդագրությունը (ստացողը չի իմանա, թե ով եք դուք)․";
+  "✉️ <b>Անանուն հաղորդագրություն ստացողին</b>\n\nԳրեք ձեր հարցը կամ հաղորդագրությունը (ստացողը չի իմանա, թե ով եք դուք)․ Կամ ընտրեք պատրաստի հարցերից մեկը՝ ստորև։";
 
 export const ANON_TO_SANTA_PROMPT =
   "↩️ <b>Անանուն պատասխան Սանտային</b>\n\nԳրեք ձեր պատասխանը Գաղտնի Սանտային (նա չի իմանա, թե ով եք դուք)․";
@@ -286,15 +325,67 @@ export function buildBudgetTooLongText(): string {
   return `💰 Բյուջեն շատ երկար է․ գրեք այն ավելի կարճ՝ առավելագույնը ${BUDGET_MAX_LENGTH} նիշ։`;
 }
 
-/** Sent after the budget is saved; asks the creator for their wishlist. */
-export function buildWishlistPromptAfterBudget(budget: string): string {
+/** Sent after the budget is saved; asks the creator for the optional event date. */
+export function buildEventDatePrompt(budget: string): string {
   return [
     `✅ Բյուջեն պահպանված է՝ <b>${escapeHtml(budget)}</b>`,
+    "",
+    "📅 <b>Միջոցառման օրը</b>",
+    "Նշեք միջոցառման օրը և ժամը (օրինակ՝ «Դեկտեմբերի 30, 19:00»)։",
+    "Եթե դեռ չգիտեք՝ սեղմեք «⏭ Բաց թողնել»։",
+  ].join("\n");
+}
+
+/** Keyboard shown while waiting for the optional event date. */
+export function buildEventDateKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [{ text: BUTTONS.SKIP_EVENT_DATE, callback_data: CALLBACK.SKIP_EVENT_DATE }],
+    ],
+  };
+}
+
+export function buildEventDateTooLongText(): string {
+  return `📅 Միջոցառման օրը շատ երկար է․ գրեք այն ավելի կարճ՝ առավելագույնը ${EVENT_DATE_MAX_LENGTH} նիշ։`;
+}
+
+/** Sent after the event date step; asks the creator (or joiner) for their wishlist. */
+export function buildWishlistPromptAfterBudget(budget: string, eventDate?: string | null): string {
+  const date = eventDate?.trim();
+  return [
+    `✅ Բյուջեն պահպանված է՝ <b>${escapeHtml(budget)}</b>`,
+    ...(date ? [`📅 Միջոցառման օրը՝ <b>${escapeHtml(date)}</b>`] : []),
     "",
     "📝 <b>Նվերի ցանկություն</b>",
     "Հիմա գրեք Ձեր նվերի ցանկությունները՝ ինչ նվեր կցանկանայիք ստանալ։",
     "Օրինակ՝ «Գիրք, տաք շարֆ կամ սուրճի բաժակ»։",
   ].join("\n");
+}
+
+/** Sent when the user taps "🚫 Ինչ չնվիրել". */
+export function buildEditAntiWishlistPrompt(currentAntiWishlist: string | null): string {
+  const current = currentAntiWishlist?.trim();
+  const lines = [
+    "<b>🚫 Ինչ չնվիրել</b>",
+    "",
+    "Նշեք, թե ինչ նվերներ հաստատ չեք ցանկանում ստանալ (օրինակ՝ ալերգիաներ, անցանկալի իրեր)․",
+  ];
+
+  if (current) {
+    lines.push(
+      "",
+      "🚫 <b>Ձեր ընթացիկ ցուցակը՝</b>",
+      `<blockquote>${escapeHtml(current)}</blockquote>`,
+      "",
+      "Գրեք նոր ցուցակը մեկ հաղորդագրությամբ, և այն կփոխարինի նախորդին։",
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function buildAntiWishlistTooLongText(): string {
+  return `🚫 Ցուցակը շատ երկար է․ առավելագույնը ${ANTI_WISHLIST_MAX_LENGTH} նիշ։ Խնդրում ենք կրճատել այն և նորից ուղարկել։`;
 }
 
 /** Sent when a user joins a waiting room through a deep link. */
@@ -376,6 +467,8 @@ export interface RoomCardParams {
   participant: Participant;
   botUsername: string;
   participantCount: number;
+  /** Number of participants who already marked their gift as ready (creator progress). */
+  readyCount?: number;
   mode: RoomCardMode;
 }
 
@@ -439,6 +532,12 @@ export function buildWaitingRoomKeyboard(
       },
       buildParticipantsCountButton(room, participantCount),
     ],
+    [
+      {
+        text: BUTTONS.EDIT_ANTI_WISHLIST,
+        callback_data: `${CALLBACK.EDIT_ANTI_WISHLIST_PREFIX}${room.id}`,
+      },
+    ],
   ];
 
   const isCreator = room.creator_id === viewerTelegramId;
@@ -470,8 +569,29 @@ export function buildWaitingRoomKeyboard(
   return { inline_keyboard: rows };
 }
 
+export interface MatchedRoomKeyboardOptions {
+  /** Gift status of the participant who will see the keyboard. */
+  giftStatus?: GiftStatus;
+}
+
 /** Keyboard for a matched room card, adapted for creators and participants. */
-export function buildMatchedRoomKeyboard(room: Room, viewerTelegramId: number): InlineKeyboardMarkup {
+export function buildMatchedRoomKeyboard(
+  room: Room,
+  viewerTelegramId: number,
+  options: MatchedRoomKeyboardOptions = {},
+): InlineKeyboardMarkup {
+  const giftStatus = options.giftStatus ?? "preparing";
+  const giftButton: InlineKeyboardButton =
+    giftStatus === "ready"
+      ? {
+          text: BUTTONS.GIFT_STATUS_CHANGE,
+          callback_data: `${CALLBACK.GIFT_RESET_PREFIX}${room.id}`,
+        }
+      : {
+          text: BUTTONS.GIFT_READY,
+          callback_data: `${CALLBACK.GIFT_READY_PREFIX}${room.id}`,
+        };
+
   const rows: InlineKeyboardButton[][] = [
     [
       {
@@ -484,42 +604,97 @@ export function buildMatchedRoomKeyboard(room: Room, viewerTelegramId: number): 
         text: BUTTONS.EDIT_MY_WISHLIST,
         callback_data: `${CALLBACK.EDIT_WISHLIST_PREFIX}${room.id}`,
       },
-      buildRefreshButton(room),
+      {
+        text: BUTTONS.EDIT_ANTI_WISHLIST,
+        callback_data: `${CALLBACK.EDIT_ANTI_WISHLIST_PREFIX}${room.id}`,
+      },
     ],
+    [giftButton],
+    [buildRefreshButton(room)],
   ];
 
   if (room.creator_id === viewerTelegramId) {
+    rows.push([
+      {
+        text: BUTTONS.CONFIRM_REVEAL,
+        callback_data: `${CALLBACK.CONFIRM_REVEAL_PREFIX}${room.id}`,
+      },
+    ]);
     rows.push([buildDeleteRoomButton(room)]);
   }
 
   return { inline_keyboard: rows };
 }
 
+/** Keyboard for a room whose Santas have already been revealed. */
+export function buildRevealedRoomKeyboard(
+  room: Room,
+  viewerTelegramId: number,
+  participantCount = 0,
+): InlineKeyboardMarkup {
+  const rows: InlineKeyboardButton[][] = [];
+  if (participantCount > 0) {
+    rows.push([buildParticipantsCountButton(room, participantCount)]);
+  }
+  rows.push([buildRefreshButton(room)]);
+  if (room.creator_id === viewerTelegramId) {
+    rows.push([buildDeleteRoomButton(room)]);
+  }
+  return { inline_keyboard: rows };
+}
+
 export function buildRoomCard(params: RoomCardParams): { text: string; keyboard: InlineKeyboardMarkup } {
   const { room, participant, botUsername, participantCount, mode } = params;
+  const readyCount = params.readyCount ?? 0;
   const budget = room.budget?.trim() || "նշված չէ";
+  const eventDate = room.event_date?.trim();
+  const antiWishlist = participant.anti_wishlist?.trim();
   const isMatched = room.status === "matched";
+  const isRevealed = room.status === "revealed";
+  const isDrawn = isMatched || isRevealed;
 
-  const header = isMatched
-    ? "<b>🎲 Այս խաղի զույգերը բաշխված են։</b>"
-    : mode === "saved"
-      ? "<b>✅ Ձեր ցանկությունը պահպանված է։</b>"
-      : mode === "updated"
-        ? "<b>✅ Ձեր նոր ցանկությունը պահպանված է։</b>"
-        : "<b>🎄 Ձեր խաղի քարտը</b>";
+  const header = isRevealed
+    ? "<b>🎭 Սանտաները բացահայտված են։</b>"
+    : isMatched
+      ? "<b>🎲 Այս խաղի զույգերը բաշխված են։</b>"
+      : mode === "saved"
+        ? "<b>✅ Ձեր ցանկությունը պահպանված է։</b>"
+        : mode === "updated"
+          ? "<b>✅ Ձեր նոր ցանկությունը պահպանված է։</b>"
+          : "<b>🎄 Ձեր խաղի քարտը</b>";
 
   const lines = [
     header,
     "",
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
-    `👥 ${isMatched ? "Մասնակիցներ" : "Միացած մասնակիցներ"}՝ ${participantCount}`,
-    "📝 Ձեր ցանկությունը՝",
+    ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
+    `👥 ${isDrawn ? "Մասնակիցներ" : "Միացած մասնակիցներ"}՝ ${participantCount}`,
+    "🎁 Ցանկություններ՝",
     `<blockquote>${safeWishlistText(participant.wishlist)}</blockquote>`,
   ];
 
+  if (antiWishlist) {
+    lines.push(
+      "",
+      "🚫 Չնվիրել՝",
+      `<blockquote>${escapeHtml(antiWishlist)}</blockquote>`,
+    );
+  }
+
   if (isMatched) {
+    lines.push(
+      "",
+      participant.gift_status === "ready"
+        ? "✅ Նվերի կարգավիճակ՝ Պատրաստ է"
+        : "⏳ Նվերի կարգավիճակ՝ Պատրաստվում է",
+    );
+    if (room.creator_id === participant.telegram_id) {
+      lines.push(`📊 Պատրաստ նվերներ՝ ${readyCount}/${participantCount}`);
+    }
     lines.push("", "🤫 <b>Զույգերը գաղտնի են․ վայելեք նվերների փոխանակումը։</b>");
+  } else if (isRevealed) {
+    lines.push("", "🎭 <b>Սանտաները բացահայտված են։</b>");
   } else {
     const inviteLink = buildInviteLink(botUsername, room.code);
     lines.push(
@@ -529,11 +704,17 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
     );
   }
 
+  const keyboard = isRevealed
+    ? buildRevealedRoomKeyboard(room, participant.telegram_id, participantCount)
+    : isMatched
+      ? buildMatchedRoomKeyboard(room, participant.telegram_id, {
+          giftStatus: participant.gift_status,
+        })
+      : buildWaitingRoomKeyboard(room, participant.telegram_id, participantCount, botUsername);
+
   return {
     text: lines.join("\n"),
-    keyboard: isMatched
-      ? buildMatchedRoomKeyboard(room, participant.telegram_id)
-      : buildWaitingRoomKeyboard(room, participant.telegram_id, participantCount, botUsername),
+    keyboard,
   };
 }
 
@@ -610,14 +791,17 @@ export function buildParticipantsList(params: ParticipantsListParams): {
 export interface AssignmentMessageParams {
   recipient: Participant;
   budget: string | null;
+  eventDate?: string | null;
 }
 
 /** Private message sent to a participant revealing who they are gifting to. */
 export function buildAssignmentMessage(params: AssignmentMessageParams): string {
-  const { recipient, budget } = params;
+  const { recipient, budget, eventDate } = params;
   const name = escapeHtml(recipient.full_name.trim() || "Անանուն մասնակից");
   const username = normalizeUsername(recipient.username);
   const wishlist = recipient.wishlist?.trim();
+  const antiWishlist = recipient.anti_wishlist?.trim();
+  const date = eventDate?.trim();
 
   const lines = [
     "<b>🎅 Զույգերը բաշխված են։</b>",
@@ -627,11 +811,15 @@ export function buildAssignmentMessage(params: AssignmentMessageParams): string 
     ...(username ? [`📱 Թեգը՝ @${escapeHtml(username)}`] : []),
     "",
     `💰 Բյուջե՝ ${escapeHtml(budget?.trim() || "նշված չէ")}`,
+    ...(date ? [`📅 Միջոցառման օրը՝ ${escapeHtml(date)}`] : []),
     "",
     "📝 Նվերի ցանկություն՝",
     wishlist
       ? `<blockquote>${escapeHtml(wishlist)}</blockquote>`
       : "Ցանկություն չի նշել։ Կարող եք նվեր ընտրել Ձեր հայեցողությամբ։",
+    ...(antiWishlist
+      ? ["", "🚫 Չնվիրել՝", `<blockquote>${escapeHtml(antiWishlist)}</blockquote>`]
+      : []),
     "",
     "🤫 <b>Սա գաղտնիք է․</b> ոչ մեկին մի՛ ասեք, թե ում համար նվեր եք ընտրում։ Ուրախ խաղ և տոնական տրամադրություն։ 🎄",
   ];
@@ -685,9 +873,14 @@ export function buildMyGamesList(params: MyGamesListParams): {
 
   rooms.forEach((room, index) => {
     const isCreator = room.creator_id === requesterId;
-    const statusLabel = room.status === "matched" ? "զույգերը բաշխված են" : "սպասում է";
+    const statusLabel =
+      room.status === "revealed"
+        ? "Սանտաները բացահայտված են"
+        : room.status === "matched"
+          ? "զույգերը բաշխված են"
+          : "սպասում է";
     const roleLabel = isCreator ? "ստեղծող" : "մասնակից";
-    const icon = room.status === "matched" ? "🎲" : "🎄";
+    const icon = room.status === "revealed" ? "🎭" : room.status === "matched" ? "🎲" : "🎄";
 
     lines.push(
       `${index + 1}. ${icon} <code>${escapeHtml(room.code)}</code> — ${statusLabel} (${roleLabel})`,
@@ -751,6 +944,7 @@ export function buildWaitingRoomDashboard(params: WaitingRoomDashboardParams): {
 } {
   const { room, participants, viewerId, botUsername } = params;
   const budget = room.budget?.trim() || "նշված չէ";
+  const eventDate = room.event_date?.trim();
   const inviteLink = buildInviteLink(botUsername, room.code);
 
   const lines = [
@@ -758,6 +952,7 @@ export function buildWaitingRoomDashboard(params: WaitingRoomDashboardParams): {
     "",
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
+    ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
     `👥 Մասնակիցներ (${participants.length})՝`,
     ...buildDashboardParticipantLines(participants, viewerId),
     "",
@@ -779,6 +974,12 @@ export interface MatchedRoomDashboardParams {
   recipient: Participant;
   /** Telegram ID of the viewer (defaults to the room creator for backwards compatibility). */
   viewerId?: number;
+  /** The viewer's own participant row (used for gift status and progress). */
+  viewer?: Participant;
+  /** Number of participants who already marked their gift as ready. */
+  readyCount?: number;
+  /** Total number of participants in the room. */
+  totalCount?: number;
 }
 
 /** Dashboard shown when the user opens one of their matched rooms from /mygames. */
@@ -791,13 +992,19 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
   const name = escapeHtml(recipient.full_name.trim() || "Անանուն մասնակից");
   const username = normalizeUsername(recipient.username);
   const wishlist = recipient.wishlist?.trim();
+  const antiWishlist = recipient.anti_wishlist?.trim();
   const budget = room.budget?.trim() || "նշված չէ";
+  const eventDate = room.event_date?.trim();
+  const giftStatus = params.viewer?.gift_status ?? "preparing";
+  const totalCount = params.totalCount ?? 0;
+  const readyCount = params.readyCount ?? 0;
 
   const lines = [
     "<b>🎲 Այս խաղի զույգերը բաշխված են։</b>",
     "",
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
+    ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
     "",
     "<b>🎁 Դուք նվեր եք ընտրում՝</b>",
     `<b>${name}-ին</b>`,
@@ -807,11 +1014,22 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
     wishlist
       ? `<blockquote>${escapeHtml(wishlist)}</blockquote>`
       : "Ցանկություն չի նշել։ Կարող եք նվեր ընտրել Ձեր հայեցողությամբ։",
+    ...(antiWishlist
+      ? ["", "🚫 Չնվիրել՝", `<blockquote>${escapeHtml(antiWishlist)}</blockquote>`]
+      : []),
+    "",
+    giftStatus === "ready"
+      ? "✅ Նվերի կարգավիճակ՝ Պատրաստ է"
+      : "⏳ Նվերի կարգավիճակ՝ Պատրաստվում է",
   ];
+
+  if (room.creator_id === viewerId && totalCount > 0) {
+    lines.push(`📊 Պատրաստ նվերներ՝ ${readyCount}/${totalCount}`);
+  }
 
   return {
     text: lines.join("\n"),
-    keyboard: buildMatchedRoomKeyboard(room, viewerId),
+    keyboard: buildMatchedRoomKeyboard(room, viewerId, { giftStatus }),
   };
 }
 
@@ -973,6 +1191,175 @@ export function buildWriteAgainKeyboard(roomId: string): InlineKeyboardMarkup {
   };
 }
 
+/** One-tap quick question templates shown in the anonymous chat. */
+export const QUICK_QUESTIONS: Record<QuickQuestionTopic, { label: string; question: string }> = {
+  color: {
+    label: BUTTONS.QUICK_COLOR,
+    question: "🎨 Ի՞նչ է քո սիրելի գույնը։",
+  },
+  sweets: {
+    label: BUTTONS.QUICK_SWEETS,
+    question: "🍫 Քաղցրավենիք սիրո՞ւմ ես։ Եթե այո՝ ո՞րն է ամենաշատը սիրում։",
+  },
+  size: {
+    label: BUTTONS.QUICK_SIZE,
+    question: "👕 Ի՞նչ է քո հագուստի չափսը։",
+  },
+  hobby: {
+    label: BUTTONS.QUICK_HOBBY,
+    question: "📚 Ի՞նչ հոբբի կամ հետաքրքրություններ ունես։",
+  },
+};
+
+/** Formatted Armenian question text for a quick question template. */
+export function buildQuickQuestionText(topic: QuickQuestionTopic): string {
+  return QUICK_QUESTIONS[topic].question;
+}
+
+/** Keyboard with the four quick question templates and a cancel button. */
+export function buildAnonToRecipientKeyboard(roomId: string): InlineKeyboardMarkup {
+  const quickButton = (topic: QuickQuestionTopic): InlineKeyboardButton => ({
+    text: QUICK_QUESTIONS[topic].label,
+    callback_data: `${CALLBACK.QUICK_QUESTION_PREFIX}${roomId}_${topic}`,
+  });
+
+  return {
+    inline_keyboard: [
+      [quickButton("color"), quickButton("sweets")],
+      [quickButton("size"), quickButton("hobby")],
+      [{ text: BUTTONS.CANCEL, callback_data: CALLBACK.CANCEL_STATE }],
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Gift-ready status and recipient updates
+// ---------------------------------------------------------------------------
+
+/** Anonymous notification sent to the recipient once their Santa is ready. */
+export function buildGiftReadyNotification(room: Room): string {
+  return `🎅 <b>Հիանալի նորություն (Խաղ #${escapeHtml(room.code)})․</b>\nՔո Գաղտնի Սանտան արդեն պատրաստել է քո նվերը։ Պատրաստվիր անակնկալի 🎁✨`;
+}
+
+/** Quiet notification sent to a Santa when their recipient updates their lists. */
+export function buildRecipientUpdateNotification(params: {
+  room: Room;
+  recipient: Participant;
+}): string {
+  const { room, recipient } = params;
+  const name = escapeHtml(recipient.full_name.trim() || "Անանուն մասնակից");
+  const wishlist = recipient.wishlist?.trim();
+  const antiWishlist = recipient.anti_wishlist?.trim();
+
+  return [
+    `🔔 <b>Թարմացում (Խաղ #${escapeHtml(room.code)})․</b>`,
+    "",
+    `Քո ստացողը՝ <b>${name}</b>, թարմացրել է իր ցանկությունը / «Ինչ չնվիրել» ցուցակը։`,
+    "",
+    "🎁 Ցանկություններ՝",
+    wishlist
+      ? `<blockquote>${escapeHtml(wishlist)}</blockquote>`
+      : "Ցանկություն չի նշել։",
+    ...(antiWishlist
+      ? ["", "🚫 Չնվիրել՝", `<blockquote>${escapeHtml(antiWishlist)}</blockquote>`]
+      : []),
+  ].join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// End-of-game Santa reveal
+// ---------------------------------------------------------------------------
+
+/** Confirmation shown to the creator before revealing all Santas. */
+export function buildRevealConfirmationText(): string {
+  return "⚠️ Վստա՞հ եք, որ խաղն ավարտվել է և ցանկանում եք բոլորին ուղարկել, թե ով ում Գաղտնի Սանտան էր։";
+}
+
+export function buildRevealConfirmationKeyboard(roomId: string): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: BUTTONS.CONFIRM_REVEAL_YES,
+          callback_data: `${CALLBACK.REVEAL_SANTAS_PREFIX}${roomId}`,
+        },
+        {
+          text: BUTTONS.CANCEL_REVEAL,
+          callback_data: `${CALLBACK.VIEW_ROOM_PREFIX}${roomId}`,
+        },
+      ],
+    ],
+  };
+}
+
+export interface RevealSummaryParams {
+  room: Room;
+  participants: readonly Participant[];
+}
+
+/** Festive summary of every Santa -> recipient pairing, sent to all participants. */
+export function buildRevealSummaryText(params: RevealSummaryParams): string {
+  const { room, participants } = params;
+  const byTelegramId = new Map(participants.map((participant) => [participant.telegram_id, participant]));
+  const eventDate = room.event_date?.trim();
+
+  const header = [
+    "🎭 <b>Գաղտնի Սանտաները բացահայտված են։</b>",
+    `🎄 Խաղ՝ <code>#${escapeHtml(room.code)}</code>`,
+    ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
+    "",
+  ];
+  const lines = [...header];
+  const pairLines: string[] = [];
+  let usedChars = header.join("\n").length;
+  const textBudget = 3600;
+  let omitted = 0;
+
+  for (const santa of participants) {
+    if (santa.target_telegram_id === null) {
+      continue;
+    }
+    const recipient = byTelegramId.get(santa.target_telegram_id);
+    if (!recipient) {
+      continue;
+    }
+    const santaName = escapeHtml(santa.full_name.trim() || "Անանուն մասնակից");
+    const recipientName = escapeHtml(recipient.full_name.trim() || "Անանուն մասնակից");
+    const line = `🎅 <b>${santaName}</b> ➔ 🎁 <b>${recipientName}</b>`;
+    if (pairLines.length > 0 && usedChars + line.length + 1 > textBudget) {
+      omitted += 1;
+      continue;
+    }
+    pairLines.push(line);
+    usedChars += line.length + 1;
+  }
+
+  lines.push(...pairLines);
+  if (omitted > 0) {
+    lines.push("", `… և ևս ${omitted} զույգ։`);
+  }
+  lines.push("", "🎁 Շնորհավոր տոներ և ուրախ նվերափոխանակում։");
+  return lines.join("\n");
+}
+
+export interface RevealedRoomDashboardParams {
+  room: Room;
+  participants: readonly Participant[];
+  viewerId: number;
+}
+
+/** Dashboard shown when a participant opens a revealed room from /mygames. */
+export function buildRevealedRoomDashboard(params: RevealedRoomDashboardParams): {
+  text: string;
+  keyboard: InlineKeyboardMarkup;
+} {
+  const { room, participants, viewerId } = params;
+  return {
+    text: buildRevealSummaryText({ room, participants }),
+    keyboard: buildRevealedRoomKeyboard(room, viewerId, participants.length),
+  };
+}
+
 /** Keyboard with the cancel button shown while waiting for text input. */
 export function buildCancelStateKeyboard(): InlineKeyboardMarkup {
   return {
@@ -1003,10 +1390,15 @@ export function buildCreateRoomKeyboard(): InlineKeyboardMarkup {
 export function buildRoomCardKeyboard(
   room: Room,
   viewerTelegramId: number,
-  options: { participantCount?: number; botUsername?: string } = {},
+  options: { participantCount?: number; botUsername?: string; giftStatus?: GiftStatus } = {},
 ): InlineKeyboardMarkup {
+  if (room.status === "revealed") {
+    return buildRevealedRoomKeyboard(room, viewerTelegramId, options.participantCount ?? 0);
+  }
   if (room.status === "matched") {
-    return buildMatchedRoomKeyboard(room, viewerTelegramId);
+    return buildMatchedRoomKeyboard(room, viewerTelegramId, {
+      ...(options.giftStatus ? { giftStatus: options.giftStatus } : {}),
+    });
   }
   return buildWaitingRoomKeyboard(
     room,

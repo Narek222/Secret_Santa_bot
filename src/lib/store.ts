@@ -1,4 +1,11 @@
-import type { Participant, Room, RoomStatus, UserState, UserStateName } from "./types";
+import type {
+  GiftStatus,
+  Participant,
+  Room,
+  RoomStatus,
+  UserState,
+  UserStateName,
+} from "./types";
 
 /**
  * Thrown by {@link BotStore.createRoom} when the generated invite code is
@@ -45,7 +52,10 @@ export interface BotStore {
   getRoomByCode(code: string): Promise<Room | null>;
   /** All rooms the Telegram user has created or joined (newest first). */
   listUserRooms(telegramId: number): Promise<Room[]>;
-  updateRoom(roomId: string, patch: { budget?: string; status?: RoomStatus }): Promise<void>;
+  updateRoom(
+    roomId: string,
+    patch: { budget?: string; event_date?: string | null; status?: RoomStatus },
+  ): Promise<void>;
   deleteRoom(roomId: string): Promise<void>;
 
   /**
@@ -67,6 +77,8 @@ export interface BotStore {
   /** Removes a participant from a room (used by the room creator before the draw). */
   removeParticipant(roomId: string, telegramId: number): Promise<void>;
   updateWishlist(roomId: string, telegramId: number, wishlist: string): Promise<void>;
+  updateAntiWishlist(roomId: string, telegramId: number, antiWishlist: string): Promise<void>;
+  updateGiftStatus(roomId: string, telegramId: number, giftStatus: GiftStatus): Promise<void>;
   /** Persists giver -> target pairs for a room. */
   saveAssignments(roomId: string, assignments: readonly AssignmentUpdate[]): Promise<void>;
   /** Clears all targets of a room (used when rolling back a failed draw). */

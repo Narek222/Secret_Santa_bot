@@ -14,6 +14,12 @@ export const BUDGET_MAX_LENGTH = 120;
 /** Maximum length of a participant's wishlist. */
 export const WISHLIST_MAX_LENGTH = 1000;
 
+/** Maximum length of a participant's anti-wishlist ("what NOT to gift"). */
+export const ANTI_WISHLIST_MAX_LENGTH = 1000;
+
+/** Maximum length of the optional free-text event date. */
+export const EVENT_DATE_MAX_LENGTH = 120;
+
 /** Maximum length of the user text forwarded in an anonymous message. */
 export const ANON_MESSAGE_MAX_LENGTH = 3500;
 
@@ -33,6 +39,13 @@ export const CALLBACK = {
   MY_GAME_PREFIX: "mygame_",
   DRAW_PREFIX: "draw_",
   EDIT_WISHLIST_PREFIX: "edit_wishlist_",
+  EDIT_ANTI_WISHLIST_PREFIX: "edit_anti_wishlist_",
+  SKIP_EVENT_DATE: "skip_event_date",
+  GIFT_READY_PREFIX: "gift_ready_",
+  GIFT_RESET_PREFIX: "gift_reset_",
+  QUICK_QUESTION_PREFIX: "quick_q_",
+  CONFIRM_REVEAL_PREFIX: "confirm_reveal_",
+  REVEAL_SANTAS_PREFIX: "reveal_santas_",
   PARTICIPANTS_PREFIX: "participants_",
   BACK_PREFIX: "back_",
   VIEW_ROOM_PREFIX: "view_room_",

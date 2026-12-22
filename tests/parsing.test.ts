@@ -108,6 +108,37 @@ describe("parseCallbackData", () => {
       type: "leave_room",
       roomId: ROOM_ID,
     });
+    expect(parseCallbackData(`edit_anti_wishlist_${ROOM_ID}`)).toEqual({
+      type: "edit_anti_wishlist",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData("skip_event_date")).toEqual({ type: "skip_event_date" });
+    expect(parseCallbackData(`gift_ready_${ROOM_ID}`)).toEqual({
+      type: "gift_ready",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`gift_reset_${ROOM_ID}`)).toEqual({
+      type: "gift_reset",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`quick_q_${ROOM_ID}_color`)).toEqual({
+      type: "quick_question",
+      roomId: ROOM_ID,
+      topic: "color",
+    });
+    expect(parseCallbackData(`quick_q_${ROOM_ID}_hobby`)).toEqual({
+      type: "quick_question",
+      roomId: ROOM_ID,
+      topic: "hobby",
+    });
+    expect(parseCallbackData(`confirm_reveal_${ROOM_ID}`)).toEqual({
+      type: "confirm_reveal",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`reveal_santas_${ROOM_ID}`)).toEqual({
+      type: "reveal_santas",
+      roomId: ROOM_ID,
+    });
     expect(parseCallbackData("cancel_state")).toEqual({ type: "cancel_state" });
     expect(parseCallbackData("cancel_anon")).toEqual({ type: "cancel_anon" });
     expect(parseCallbackData(`qr_invite_${ROOM_ID}`)).toEqual({
@@ -123,6 +154,8 @@ describe("parseCallbackData", () => {
     expect(parseCallbackData("draw_not-a-uuid")).toEqual({ type: "unknown" });
     expect(parseCallbackData(`draw_${ROOM_ID}; DROP TABLE rooms`)).toEqual({ type: "unknown" });
     expect(parseCallbackData(`unknown_${ROOM_ID}`)).toEqual({ type: "unknown" });
+    expect(parseCallbackData(`quick_q_${ROOM_ID}_unknown`)).toEqual({ type: "unknown" });
+    expect(parseCallbackData("quick_q_not-a-uuid_color")).toEqual({ type: "unknown" });
   });
 
   it("keeps all callback payloads within Telegram's 64-byte limit", () => {
@@ -139,6 +172,12 @@ describe("parseCallbackData", () => {
       `delete_room_${ROOM_ID}`,
       `leave_room_${ROOM_ID}`,
       `qr_invite_${ROOM_ID}`,
+      `edit_anti_wishlist_${ROOM_ID}`,
+      `gift_ready_${ROOM_ID}`,
+      `gift_reset_${ROOM_ID}`,
+      `quick_q_${ROOM_ID}_sweets`,
+      `confirm_reveal_${ROOM_ID}`,
+      `reveal_santas_${ROOM_ID}`,
       "delete_msg",
     ];
     for (const payload of payloads) {

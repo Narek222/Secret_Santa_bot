@@ -76,6 +76,7 @@ async function createRoomAs(
 
 async function finishCreatorSetup(bot: SecretSantaBot): Promise<void> {
   await bot.handleUpdate(privateText(ANI, BUDGET));
+  await bot.handleUpdate(callbackPress(ANI, "skip_event_date"));
   await bot.handleUpdate(privateText(ANI, ANI_WISHLIST));
 }
 
@@ -237,9 +238,22 @@ describe("budget and wishlist input handling", () => {
     expect((await store.getRoomById(room.id))?.budget).toBeNull();
     expect((await store.getUserState(ANI.id))?.state).toBe("AWAITING_BUDGET");
 
-    // Valid budget: saved, state moves to AWAITING_WISHLIST.
+    // Valid budget: saved, state moves to AWAITING_EVENT_DATE.
     await bot.handleUpdate(privateText(ANI, "  5,000 \n -  10,000   դրամ "));
     expect((await store.getRoomById(room.id))?.budget).toBe(BUDGET);
+    expect(await store.getUserState(ANI.id)).toMatchObject({
+      state: "AWAITING_EVENT_DATE",
+      active_room_id: room.id,
+    });
+    const datePrompt = messenger.lastMessageTo(ANI.id);
+    expect(datePrompt?.text).toContain("✅ Բյուջեն պահպանված է՝ <b>5,000 - 10,000 դրամ</b>");
+    expect(datePrompt?.text).toContain("Միջոցառման օրը");
+    expect(inlineRows(datePrompt?.keyboard)).toEqual([
+      [{ text: "⏭ Բաց թողնել", callback_data: "skip_event_date" }],
+    ]);
+
+    // Skipping the event date moves on to the wishlist.
+    await bot.handleUpdate(callbackPress(ANI, "skip_event_date"));
     expect(await store.getUserState(ANI.id)).toMatchObject({
       state: "AWAITING_WISHLIST",
       active_room_id: room.id,
@@ -249,10 +263,30 @@ describe("budget and wishlist input handling", () => {
     expect(prompt?.text).toContain("Հիմա գրեք Ձեր նվերի ցանկությունները");
   });
 
+  it("saves the optional event date and shows it on the room card", async () => {
+    const { bot, store, messenger } = createBot();
+    const room = await createRoomAs(bot, store);
+    await bot.handleUpdate(privateText(ANI, BUDGET));
+
+    await bot.handleUpdate(privateText(ANI, "  Դեկտեմբերի 30, 19:00  "));
+    expect((await store.getRoomById(room.id))?.event_date).toBe("Դեկտեմբերի 30, 19:00");
+    expect(await store.getUserState(ANI.id)).toMatchObject({
+      state: "AWAITING_WISHLIST",
+      active_room_id: room.id,
+    });
+    const prompt = messenger.lastMessageTo(ANI.id);
+    expect(prompt?.text).toContain("Դեկտեմբերի 30, 19:00");
+    expect(prompt?.text).toContain("Հիմա գրեք Ձեր նվերի ցանկությունները");
+
+    await bot.handleUpdate(privateText(ANI, ANI_WISHLIST));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("📅 Միջոցառման օրը՝ Դեկտեմբերի 30, 19:00");
+  });
+
   it("validates the wishlist length and saves the trimmed wishlist", async () => {
     const { bot, store, messenger } = createBot();
     const room = await createRoomAs(bot, store);
     await bot.handleUpdate(privateText(ANI, BUDGET));
+    await bot.handleUpdate(callbackPress(ANI, "skip_event_date"));
 
     await bot.handleUpdate(privateText(ANI, " \n "));
     expect(messenger.lastMessageTo(ANI.id)?.text).toBe(WISHLIST_EMPTY_TEXT);
@@ -340,6 +374,7 @@ describe("deep-link joining", () => {
       `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `edit_anti_wishlist_${room.id}`,
       `leave_room_${room.id}`,
       `view_room_${room.id}`,
     ]);
@@ -349,6 +384,7 @@ describe("deep-link joining", () => {
     expect(rows.map((row) => row.map((button) => button.text))).toEqual([
       ["📤 Կիսվել հղումով", "📲 QR Հրավեր"],
       ["✏️ Փոխել ցանկությունը", "👥 Մասնակիցներ (2)"],
+      ["🚫 Ինչ չնվիրել"],
       ["🚪 Դուրս գալ խաղից", "🔄 Թարմացնել"],
     ]);
 
@@ -497,6 +533,7 @@ describe("editing wishlist, participants list and /cancel", () => {
       `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `edit_anti_wishlist_${room.id}`,
       `view_room_${room.id}`,
       `draw_${room.id}`,
       `manage_users_${room.id}`,
@@ -513,6 +550,7 @@ describe("editing wishlist, participants list and /cancel", () => {
       `qr_invite_${room.id}`,
       `edit_wishlist_${room.id}`,
       `participants_${room.id}`,
+      `edit_anti_wishlist_${room.id}`,
       `leave_room_${room.id}`,
       `view_room_${room.id}`,
     ]);
@@ -648,9 +686,13 @@ describe("drawing pairs", () => {
     expect(keyboardActions(editedCard?.keyboard)).toEqual([
       `anon_to_recipient_${room.id}`,
       `edit_wishlist_${room.id}`,
+      `edit_anti_wishlist_${room.id}`,
+      `gift_ready_${room.id}`,
       `view_room_${room.id}`,
+      `confirm_reveal_${room.id}`,
       `confirm_delete_room_${room.id}`,
     ]);
+    expect(editedCard?.text).toContain("📊 Պատրաստ նվերներ՝ 0/3");
 
     const summary = messenger.lastMessageTo(ANI.id);
     expect(summary?.text).toContain("🎉 Զույգերը հաջողությամբ բաշխված են։");
@@ -796,6 +838,9 @@ describe("persistent menu, guide and cancel state", () => {
     messenger.clear();
     const room = await createRoomAs(bot, store);
     await bot.handleUpdate(privateText(ANI, BUDGET));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Միջոցառման օրը");
+    expect(keyboardActions(messenger.lastMessageTo(ANI.id)?.keyboard)).toEqual(["skip_event_date"]);
+    await bot.handleUpdate(callbackPress(ANI, "skip_event_date"));
     expect(messenger.lastMessageTo(ANI.id)?.text).toContain("Նվերի ցանկություն");
     expect(keyboardActions(messenger.lastMessageTo(ANI.id)?.keyboard)).toEqual(["cancel_state"]);
 
@@ -817,7 +862,13 @@ describe("persistent menu, guide and cancel state", () => {
 
     await bot.handleUpdate(callbackPress(KAREN, `anon_to_recipient_${room.id}`));
     expect(messenger.lastMessageTo(KAREN.id)?.text).toContain("Անանուն հաղորդագրություն ստացողին");
-    expect(keyboardActions(messenger.lastMessageTo(KAREN.id)?.keyboard)).toEqual(["cancel_state"]);
+    expect(keyboardActions(messenger.lastMessageTo(KAREN.id)?.keyboard)).toEqual([
+      `quick_q_${room.id}_color`,
+      `quick_q_${room.id}_sweets`,
+      `quick_q_${room.id}_size`,
+      `quick_q_${room.id}_hobby`,
+      "cancel_state",
+    ]);
 
     await bot.handleUpdate(callbackPress(KAREN, "cancel_state"));
     expect(await store.getUserState(KAREN.id)).toBeNull();

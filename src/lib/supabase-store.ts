@@ -7,7 +7,14 @@ import {
   type CreateRoomInput,
   type NewParticipantInput,
 } from "./store";
-import type { Participant, Room, RoomStatus, UserState, UserStateName } from "./types";
+import type {
+  GiftStatus,
+  Participant,
+  Room,
+  RoomStatus,
+  UserState,
+  UserStateName,
+} from "./types";
 
 /** How many participant updates are sent to Supabase in parallel. */
 const ASSIGNMENT_WRITE_CHUNK_SIZE = 10;
@@ -114,7 +121,10 @@ export class SupabaseBotStore implements BotStore {
     return [...roomsById.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
   }
 
-  async updateRoom(roomId: string, patch: { budget?: string; status?: RoomStatus }): Promise<void> {
+  async updateRoom(
+    roomId: string,
+    patch: { budget?: string; event_date?: string | null; status?: RoomStatus },
+  ): Promise<void> {
     const { error } = await this.db.from("rooms").update(patch).eq("id", roomId);
     if (error) {
       fail("updateRoom", error);
@@ -229,6 +239,32 @@ export class SupabaseBotStore implements BotStore {
       .eq("telegram_id", telegramId);
     if (error) {
       fail("updateWishlist", error);
+    }
+  }
+
+  async updateAntiWishlist(roomId: string, telegramId: number, antiWishlist: string): Promise<void> {
+    const { error } = await this.db
+      .from("participants")
+      .update({ anti_wishlist: antiWishlist })
+      .eq("room_id", roomId)
+      .eq("telegram_id", telegramId);
+    if (error) {
+      fail("updateAntiWishlist", error);
+    }
+  }
+
+  async updateGiftStatus(
+    roomId: string,
+    telegramId: number,
+    giftStatus: GiftStatus,
+  ): Promise<void> {
+    const { error } = await this.db
+      .from("participants")
+      .update({ gift_status: giftStatus })
+      .eq("room_id", roomId)
+      .eq("telegram_id", telegramId);
+    if (error) {
+      fail("updateGiftStatus", error);
     }
   }
 

@@ -7,7 +7,14 @@ import {
   type CreateRoomInput,
   type NewParticipantInput,
 } from "@/lib/store";
-import type { Participant, Room, RoomStatus, UserState, UserStateName } from "@/lib/types";
+import type {
+  GiftStatus,
+  Participant,
+  Room,
+  RoomStatus,
+  UserState,
+  UserStateName,
+} from "@/lib/types";
 
 function participantKey(roomId: string, telegramId: number): string {
   return `${roomId}:${telegramId}`;
@@ -58,6 +65,7 @@ export class InMemoryBotStore implements BotStore {
       code,
       creator_id: creatorId,
       budget: null,
+      event_date: null,
       status: "waiting",
       created_at: new Date().toISOString(),
     };
@@ -85,7 +93,10 @@ export class InMemoryBotStore implements BotStore {
       .map((room) => ({ ...room }));
   }
 
-  async updateRoom(roomId: string, patch: { budget?: string; status?: RoomStatus }): Promise<void> {
+  async updateRoom(
+    roomId: string,
+    patch: { budget?: string; event_date?: string | null; status?: RoomStatus },
+  ): Promise<void> {
     const room = this.rooms.get(roomId);
     if (!room) {
       return;
@@ -93,6 +104,7 @@ export class InMemoryBotStore implements BotStore {
     this.rooms.set(roomId, {
       ...room,
       ...(patch.budget !== undefined ? { budget: patch.budget } : {}),
+      ...(patch.event_date !== undefined ? { event_date: patch.event_date } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
     });
   }
@@ -141,6 +153,8 @@ export class InMemoryBotStore implements BotStore {
       full_name: fullName,
       username,
       wishlist: null,
+      anti_wishlist: null,
+      gift_status: "preparing",
       target_telegram_id: null,
       joined_at: new Date().toISOString(),
     });
@@ -171,6 +185,30 @@ export class InMemoryBotStore implements BotStore {
     const participant = this.participants.get(key);
     if (participant) {
       this.participants.set(key, { ...participant, wishlist });
+    }
+  }
+
+  async updateAntiWishlist(
+    roomId: string,
+    telegramId: number,
+    antiWishlist: string,
+  ): Promise<void> {
+    const key = participantKey(roomId, telegramId);
+    const participant = this.participants.get(key);
+    if (participant) {
+      this.participants.set(key, { ...participant, anti_wishlist: antiWishlist });
+    }
+  }
+
+  async updateGiftStatus(
+    roomId: string,
+    telegramId: number,
+    giftStatus: GiftStatus,
+  ): Promise<void> {
+    const key = participantKey(roomId, telegramId);
+    const participant = this.participants.get(key);
+    if (participant) {
+      this.participants.set(key, { ...participant, gift_status: giftStatus });
     }
   }
 

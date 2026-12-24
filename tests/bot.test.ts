@@ -690,7 +690,9 @@ describe("drawing pairs", () => {
       `edit_wishlist_${room.id}`,
       `edit_anti_wishlist_${room.id}`,
       `gift_ready_${room.id}`,
+      `make_card_${room.id}`,
       `view_room_${room.id}`,
+      `nudge_unready_${room.id}`,
       `confirm_reveal_${room.id}`,
       `confirm_delete_room_${room.id}`,
     ]);

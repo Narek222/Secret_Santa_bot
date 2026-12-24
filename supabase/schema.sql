@@ -74,7 +74,7 @@ create table if not exists public.user_states (
   updated_at timestamptz not null default now()
 );
 
-comment on table public.user_states is 'Conversation state of each Telegram user (AWAITING_BUDGET, AWAITING_EVENT_DATE, AWAITING_WISHLIST, AWAITING_ANTI_WISHLIST, AWAITING_ANON_MSG_TO_RECIPIENT, AWAITING_ANON_MSG_TO_SANTA).';
+comment on table public.user_states is 'Conversation state of each Telegram user (AWAITING_BUDGET, AWAITING_EVENT_DATE, AWAITING_WISHLIST, AWAITING_ANTI_WISHLIST, AWAITING_ANON_MSG_TO_RECIPIENT, AWAITING_ANON_MSG_TO_SANTA, AWAITING_FEEDBACK, AWAITING_ADMIN_REPLY, AWAITING_CARD_MESSAGE).';
 comment on column public.user_states.target_user_id is 'Telegram user ID the user is currently sending an anonymous message to.';
 
 -- ----------------------------------------------------------------------------

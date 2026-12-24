@@ -28,11 +28,16 @@ import {
   ANON_SENT_TO_SANTA_TEXT,
   ANON_TO_RECIPIENT_PROMPT,
   ANON_TO_SANTA_PROMPT,
+  ADMIN_FORBIDDEN_TEXT,
   BUTTONS,
   buildAddExclusionStep1Keyboard,
   buildAddExclusionStep1Prompt,
   buildAddExclusionStep2Keyboard,
   buildAddExclusionStep2Prompt,
+  buildAdminDashboardKeyboard,
+  buildAdminDashboardText,
+  buildAdminOpenFeedbackKeyboard,
+  buildAdminOpenFeedbackText,
   buildAdminReplyPrompt,
   buildAdminReplyToUserText,
   buildAfterDeleteKeyboard,
@@ -63,6 +68,7 @@ import {
   buildKickedNotificationText,
   buildLeftRoomText,
   buildMainMenuKeyboard,
+  buildMakeCardPrompt,
   buildManageUsersPrompt,
   buildMatchedRoomDashboard,
   buildMatchedRoomUnavailableText,
@@ -84,6 +90,7 @@ import {
   buildRoomDeletedNotificationText,
   buildRoomNotFoundText,
   buildSantaToRecipientMessage,
+  buildUnreadyReminderText,
   buildWaitingRoomDashboard,
   buildWelcomeText,
   buildWishlistPromptAfterBudget,
@@ -92,10 +99,13 @@ import {
   CANCEL_ANON_TEXT,
   CANCEL_ANTI_WISHLIST_TEXT,
   CANCEL_BUDGET_TEXT,
+  CANCEL_CARD_TEXT,
   CANCEL_EVENT_DATE_TEXT,
   CANCEL_FEEDBACK_TEXT,
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
+  CARD_CONTEXT_LOST_TEXT,
+  CARD_DELIVERY_FAILED_TEXT,
   DRAW_FAILED_ROLLBACK_TEXT,
   FEEDBACK_CONTEXT_LOST_TEXT,
   FEEDBACK_PROMPT_TEXT,
@@ -130,12 +140,14 @@ import {
   ADMIN_REPLY_VALIDATION_ERROR,
   ANON_MESSAGE_VALIDATION_ERROR,
   BUDGET_VALIDATION_ERROR,
+  CARD_MESSAGE_VALIDATION_ERROR,
   EVENT_DATE_VALIDATION_ERROR,
   FEEDBACK_VALIDATION_ERROR,
   WISHLIST_VALIDATION_ERROR,
   validateAdminReply,
   validateAnonMessage,
   validateBudget,
+  validateCardMessage,
   validateEventDate,
   validateFeedbackMessage,
   validateWishlistText,
@@ -278,6 +290,9 @@ export class SecretSantaBot {
           return;
         case "mygames":
           await this.handleMyGames(from, chatId);
+          return;
+        case "admin":
+          await this.handleAdminCommand(from, chatId);
           return;
         case "help":
           await this.messenger.sendMessage(chatId, HELP_TEXT);
@@ -561,6 +576,9 @@ export class SecretSantaBot {
         return;
       case "AWAITING_ADMIN_REPLY":
         await this.handleAdminReplyInput(user, chatId, state, text);
+        return;
+      case "AWAITING_CARD_MESSAGE":
+        await this.handleCardMessageInput(user, chatId, state, text);
         return;
       default:
         // Unknown/legacy state: clear it and fall back to the hint.
@@ -961,6 +979,11 @@ export class SecretSantaBot {
       return;
     }
 
+    if (state.state === "AWAITING_CARD_MESSAGE") {
+      await this.messenger.sendMessage(chatId, CANCEL_CARD_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
     if (
       state.state === "AWAITING_ANON_MSG_TO_RECIPIENT" ||
       state.state === "AWAITING_ANON_MSG_TO_SANTA"
@@ -1134,6 +1157,18 @@ export class SecretSantaBot {
         return;
       case "reply_feedback":
         await this.handleReplyFeedback(cbq, from, chat.id, action.feedbackId);
+        return;
+      case "nudge_unready":
+        await this.handleNudgeUnready(cbq, from, action.roomId);
+        return;
+      case "make_card":
+        await this.handleMakeCard(cbq, from, chat.id, action.roomId);
+        return;
+      case "admin_stats":
+        await this.handleAdminStats(cbq, from, chat.id, message.message_id);
+        return;
+      case "admin_open_feedback":
+        await this.handleAdminOpenFeedback(cbq, from, chat.id, message.message_id);
         return;
       default:
         await this.messenger.answerCallbackQuery(cbq.id, {
@@ -2397,6 +2432,221 @@ export class SecretSantaBot {
     await this.store.updateFeedbackReply(feedback.id, reply);
     await this.store.setUserState(user.id, null, null);
     await this.messenger.sendMessage(chatId, FEEDBACK_REPLY_SENT_TEXT);
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin analytics dashboard (/admin)
+  // -------------------------------------------------------------------------
+
+  private isAdmin(userId: number): boolean {
+    const adminId = resolveAdminTelegramId();
+    return adminId !== null && userId === adminId;
+  }
+
+  private async handleAdminCommand(user: TelegramUser, chatId: number): Promise<void> {
+    if (!this.isAdmin(user.id)) {
+      await this.messenger.sendMessage(chatId, ADMIN_FORBIDDEN_TEXT);
+      return;
+    }
+
+    const stats = await this.store.getAdminStats();
+    await this.messenger.sendMessage(
+      chatId,
+      buildAdminDashboardText(stats),
+      buildAdminDashboardKeyboard(),
+    );
+  }
+
+  private async handleAdminStats(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+  ): Promise<void> {
+    if (!this.isAdmin(from.id)) {
+      await this.alert(cbq, ALERTS.ADMIN_FORBIDDEN);
+      return;
+    }
+
+    const stats = await this.store.getAdminStats();
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      buildAdminDashboardText(stats),
+      buildAdminDashboardKeyboard(),
+    );
+  }
+
+  private async handleAdminOpenFeedback(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+  ): Promise<void> {
+    if (!this.isAdmin(from.id)) {
+      await this.alert(cbq, ALERTS.ADMIN_FORBIDDEN);
+      return;
+    }
+
+    const openFeedback = await this.store.listOpenFeedback(5);
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.messenger.editOrSendMessage(
+      chatId,
+      messageId,
+      buildAdminOpenFeedbackText(openFeedback),
+      buildAdminOpenFeedbackKeyboard(openFeedback),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Smart nudge reminder for the room creator
+  // -------------------------------------------------------------------------
+
+  private async handleNudgeUnready(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.creator_id !== from.id) {
+      await this.alert(cbq, ALERTS.ONLY_CREATOR_CAN_NUDGE);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.NUDGE_ONLY_WHEN_MATCHED);
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    const unreadyList = participants.filter((participant) => participant.gift_status !== "ready");
+    if (unreadyList.length === 0) {
+      await this.alert(cbq, ALERTS.NO_UNREADY_PARTICIPANTS);
+      return;
+    }
+
+    await runWithConcurrency(
+      unreadyList,
+      MESSAGE_SEND_CONCURRENCY,
+      async (participant): Promise<boolean> => {
+        try {
+          await this.messenger.sendMessage(
+            participant.telegram_id,
+            buildUnreadyReminderText(room),
+          );
+          return true;
+        } catch (error) {
+          logger.warn("Failed to deliver a gentle gift reminder", {
+            roomId: room.id,
+            telegramId: participant.telegram_id,
+            reason: errorMessage(error),
+          });
+          return false;
+        }
+      },
+    );
+
+    await this.messenger.answerCallbackQuery(cbq.id, {
+      text: `✅ Հիշեցումն ուղարկվեց ${unreadyList.length} մասնակցի։`,
+      showAlert: true,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Personalized holiday gift card
+  // -------------------------------------------------------------------------
+
+  private async handleMakeCard(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.CARD_ONLY_AFTER_DRAW);
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, from.id);
+    if (!santa) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const targetId = santa.target_telegram_id;
+    const recipient = targetId ? await this.store.getParticipant(room.id, targetId) : null;
+    if (!recipient) {
+      await this.alert(cbq, ALERTS.CARD_TARGET_NOT_FOUND);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.setUserState(from.id, "AWAITING_CARD_MESSAGE", room.id);
+    await this.messenger.sendMessage(
+      chatId,
+      buildMakeCardPrompt(recipient.full_name),
+      buildCancelStateKeyboard(),
+    );
+  }
+
+  private async handleCardMessageInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const validation = validateCardMessage(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? CARD_MESSAGE_VALIDATION_ERROR,
+        buildCancelStateKeyboard(),
+      );
+      return;
+    }
+    const message = validation.normalized;
+
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+    if (!room || room.status !== "matched") {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, CARD_CONTEXT_LOST_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, user.id);
+    const targetId = santa?.target_telegram_id;
+    const recipient = targetId ? await this.store.getParticipant(room.id, targetId) : null;
+    if (!santa || !recipient) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, CARD_CONTEXT_LOST_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    const recipientName = recipient.full_name.trim() || "ընկեր";
+    const cardUrl = `${this.resolveQrBaseUrl()}/api/card?to=${encodeURIComponent(
+      recipientName,
+    )}&msg=${encodeURIComponent(message)}&code=${encodeURIComponent(room.code)}`;
+
+    await this.store.setUserState(user.id, null, null);
+    try {
+      await this.messenger.sendPhoto(chatId, cardUrl);
+    } catch (error) {
+      logger.warn("Failed to send the personalized holiday gift card", {
+        roomId: room.id,
+        chatId,
+        reason: errorMessage(error),
+      });
+      await this.safelySendMessage(chatId, CARD_DELIVERY_FAILED_TEXT);
+    }
   }
 
   // -------------------------------------------------------------------------

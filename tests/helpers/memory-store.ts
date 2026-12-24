@@ -9,6 +9,7 @@ import {
   type NewParticipantInput,
 } from "@/lib/store";
 import type {
+  AdminStats,
   FeedbackMessage,
   GiftStatus,
   Participant,
@@ -348,6 +349,36 @@ export class InMemoryBotStore implements BotStore {
         status: "replied",
       });
     }
+  }
+
+  async listOpenFeedback(limit = 5): Promise<FeedbackMessage[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    return [...this.feedback.values()]
+      .map((feedback, index) => ({ feedback, index }))
+      .filter(({ feedback }) => feedback.status === "open")
+      .sort(
+        (a, b) =>
+          b.feedback.created_at.localeCompare(a.feedback.created_at) || b.index - a.index,
+      )
+      .slice(0, safeLimit)
+      .map(({ feedback }) => ({ ...feedback }));
+  }
+
+  // ---- admin analytics -----------------------------------------------------
+
+  async getAdminStats(): Promise<AdminStats> {
+    const rooms = [...this.rooms.values()];
+    const participants = [...this.participants.values()];
+    return {
+      totalRooms: rooms.length,
+      waitingRooms: rooms.filter((room) => room.status === "waiting").length,
+      matchedRooms: rooms.filter((room) => room.status === "matched").length,
+      revealedRooms: rooms.filter((room) => room.status === "revealed").length,
+      totalParticipants: participants.length,
+      uniqueTelegramUsers: new Set(participants.map((participant) => participant.telegram_id)).size,
+      readyGifts: participants.filter((participant) => participant.gift_status === "ready").length,
+      openFeedback: [...this.feedback.values()].filter((feedback) => feedback.status === "open").length,
+    };
   }
 
   // ---- conversation state --------------------------------------------------

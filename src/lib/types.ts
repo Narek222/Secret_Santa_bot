@@ -16,7 +16,8 @@ export type UserStateName =
   | "AWAITING_ANON_MSG_TO_RECIPIENT"
   | "AWAITING_ANON_MSG_TO_SANTA"
   | "AWAITING_FEEDBACK"
-  | "AWAITING_ADMIN_REPLY";
+  | "AWAITING_ADMIN_REPLY"
+  | "AWAITING_CARD_MESSAGE";
 
 export interface Room {
   id: string;
@@ -75,4 +76,16 @@ export interface RoomExclusion {
   user_a_telegram_id: number;
   user_b_telegram_id: number;
   created_at: string;
+}
+
+/** Aggregated numbers shown on the admin analytics dashboard. */
+export interface AdminStats {
+  totalRooms: number;
+  waitingRooms: number;
+  matchedRooms: number;
+  revealedRooms: number;
+  totalParticipants: number;
+  uniqueTelegramUsers: number;
+  readyGifts: number;
+  openFeedback: number;
 }

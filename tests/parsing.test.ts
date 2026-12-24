@@ -145,6 +145,16 @@ describe("parseCallbackData", () => {
       type: "qr_invite",
       roomId: ROOM_ID,
     });
+    expect(parseCallbackData(`nudge_unready_${ROOM_ID}`)).toEqual({
+      type: "nudge_unready",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData(`make_card_${ROOM_ID}`)).toEqual({
+      type: "make_card",
+      roomId: ROOM_ID,
+    });
+    expect(parseCallbackData("admin_stats")).toEqual({ type: "admin_stats" });
+    expect(parseCallbackData("admin_open_feedback")).toEqual({ type: "admin_open_feedback" });
     expect(parseCallbackData("delete_msg")).toEqual({ type: "delete_msg" });
   });
 
@@ -156,6 +166,8 @@ describe("parseCallbackData", () => {
     expect(parseCallbackData(`unknown_${ROOM_ID}`)).toEqual({ type: "unknown" });
     expect(parseCallbackData(`quick_q_${ROOM_ID}_unknown`)).toEqual({ type: "unknown" });
     expect(parseCallbackData("quick_q_not-a-uuid_color")).toEqual({ type: "unknown" });
+    expect(parseCallbackData(`nudge_unready_${ROOM_ID}_extra`)).toEqual({ type: "unknown" });
+    expect(parseCallbackData("make_card_not-a-uuid")).toEqual({ type: "unknown" });
   });
 
   it("keeps all callback payloads within Telegram's 64-byte limit", () => {
@@ -172,6 +184,10 @@ describe("parseCallbackData", () => {
       `delete_room_${ROOM_ID}`,
       `leave_room_${ROOM_ID}`,
       `qr_invite_${ROOM_ID}`,
+      `nudge_unready_${ROOM_ID}`,
+      `make_card_${ROOM_ID}`,
+      "admin_stats",
+      "admin_open_feedback",
       `edit_anti_wishlist_${ROOM_ID}`,
       `gift_ready_${ROOM_ID}`,
       `gift_reset_${ROOM_ID}`,

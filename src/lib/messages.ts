@@ -15,6 +15,7 @@ import {
   ANTI_WISHLIST_MAX_LENGTH,
   BUDGET_MAX_LENGTH,
   CALLBACK,
+  CARD_MESSAGE_MAX_LENGTH,
   EVENT_DATE_MAX_LENGTH,
   PARTICIPANTS_LIST_LIMIT,
   WISHLIST_MAX_LENGTH,
@@ -26,6 +27,7 @@ import type {
   ReplyKeyboardMarkup,
 } from "./telegram";
 import type {
+  AdminStats,
   FeedbackMessage,
   GiftStatus,
   Participant,
@@ -81,6 +83,11 @@ export const BUTTONS = {
   FEEDBACK: "💬 Հարցեր և առաջարկներ",
   REPLY_TO_USER: "↩️ Պատասխանել օգտատիրոջը",
   FEEDBACK_WRITE_AGAIN: "💬 Գրել նորից",
+  NUDGE_UNREADY: "🔔 Հիշեցնել չպատրաստվածներին",
+  MAKE_CARD: "💌 Ստեղծել շնորհավորական բացիկ",
+  ADMIN_REFRESH_STATS: "🔄 Թարմացնել վիճակագրությունը",
+  ADMIN_OPEN_FEEDBACK: "📩 Չպատասխանված նամակներ",
+  ADMIN_REPLY: "↩️ Պատասխանել",
 } as const;
 
 const SHARE_TEXT = "Միացիր մեր Գաղտնի Սանտա խաղին 🎅🎁";
@@ -129,6 +136,14 @@ export const ALERTS = {
   CANNOT_EXCLUDE_SELF: "Չեք կարող մասնակցին իր հետ բացառել։",
   ONLY_ADMIN_CAN_REPLY: "Միայն ադմինիստրատորը կարող է պատասխանել այս հաղորդագրությանը։",
   FEEDBACK_NOT_FOUND: "Հարցումը չի գտնվել։",
+  ADMIN_FORBIDDEN: "⛔ Մուտքն արգելված է։",
+  ONLY_CREATOR_CAN_NUDGE: "Միայն խաղի ստեղծողը կարող է հիշեցում ուղարկել։",
+  NUDGE_ONLY_WHEN_MATCHED:
+    "🔔 Հիշեցում կարող եք ուղարկել միայն այն բանից հետո, երբ զույգերը բաշխված լինեն։",
+  NO_UNREADY_PARTICIPANTS: "✅ Բոլոր մասնակիցներն արդեն պատրաստ են։",
+  CARD_ONLY_AFTER_DRAW:
+    "💌 Բացիկ կարող եք ստեղծել միայն այն բանից հետո, երբ զույգերը բաշխված լինեն։",
+  CARD_TARGET_NOT_FOUND: "😔 Չհաջողվեց գտնել Ձեր ստացողին բացիկի համար։",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -195,6 +210,16 @@ export const CANCEL_FEEDBACK_TEXT =
 
 export const CANCEL_ADMIN_REPLY_TEXT =
   "❌ Պատասխանի ուղարկումը չեղարկված է։";
+
+export const ADMIN_FORBIDDEN_TEXT = "⛔ Մուտքն արգելված է։";
+
+export const CANCEL_CARD_TEXT = "❌ Բացիկի ստեղծումը չեղարկված է։";
+
+export const CARD_CONTEXT_LOST_TEXT =
+  "😔 Ինչ-որ բան շփոթվեց, և չհաջողվեց ստեղծել բացիկը։ Փորձեք նորից՝ բացելով /mygames։";
+
+export const CARD_DELIVERY_FAILED_TEXT =
+  "😔 Չհաջողվեց ուղարկել բացիկը։ Խնդրում ենք փորձել կրկին։";
 
 export const FEEDBACK_CONTEXT_LOST_TEXT =
   "😔 Ինչ-որ բան շփոթվեց, և չհաջողվեց գտնել հաղորդագրությունը։ Փորձեք նորից։";
@@ -622,6 +647,10 @@ export function buildWaitingRoomKeyboard(
 export interface MatchedRoomKeyboardOptions {
   /** Gift status of the participant who will see the keyboard. */
   giftStatus?: GiftStatus;
+  /** Number of participants who already marked their gift as ready. */
+  readyCount?: number;
+  /** Total number of participants in the room. */
+  totalCount?: number;
 }
 
 /** Keyboard for a matched room card, adapted for creators and participants. */
@@ -631,6 +660,8 @@ export function buildMatchedRoomKeyboard(
   options: MatchedRoomKeyboardOptions = {},
 ): InlineKeyboardMarkup {
   const giftStatus = options.giftStatus ?? "preparing";
+  const readyCount = options.readyCount ?? 0;
+  const totalCount = options.totalCount ?? 0;
   const giftButton: InlineKeyboardButton =
     giftStatus === "ready"
       ? {
@@ -660,10 +691,24 @@ export function buildMatchedRoomKeyboard(
       },
     ],
     [giftButton],
+    [
+      {
+        text: BUTTONS.MAKE_CARD,
+        callback_data: `${CALLBACK.MAKE_CARD_PREFIX}${room.id}`,
+      },
+    ],
     [buildRefreshButton(room)],
   ];
 
   if (room.creator_id === viewerTelegramId) {
+    if (totalCount > 0 && readyCount < totalCount) {
+      rows.push([
+        {
+          text: `${BUTTONS.NUDGE_UNREADY} (${totalCount - readyCount})`,
+          callback_data: `${CALLBACK.NUDGE_UNREADY_PREFIX}${room.id}`,
+        },
+      ]);
+    }
     rows.push([
       {
         text: BUTTONS.CONFIRM_REVEAL,
@@ -760,6 +805,8 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
     : isMatched
       ? buildMatchedRoomKeyboard(room, participant.telegram_id, {
           giftStatus: participant.gift_status,
+          readyCount,
+          totalCount: participantCount,
         })
       : buildWaitingRoomKeyboard(
           room,
@@ -1094,7 +1141,11 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
 
   return {
     text: lines.join("\n"),
-    keyboard: buildMatchedRoomKeyboard(room, viewerId, { giftStatus }),
+    keyboard: buildMatchedRoomKeyboard(room, viewerId, {
+      giftStatus,
+      readyCount,
+      totalCount,
+    }),
   };
 }
 
@@ -1626,6 +1677,97 @@ export function buildCreateRoomKeyboard(): InlineKeyboardMarkup {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Smart nudge reminder and personalized holiday gift card
+// ---------------------------------------------------------------------------
+
+/** Anonymous reminder sent to participants whose gift is not marked ready yet. */
+export function buildUnreadyReminderText(room: Room): string {
+  return [
+    `⏳ <b>Հիշեցում Գաղտնի Սանտային (Խաղ #${escapeHtml(room.code)})</b>`,
+    "",
+    "Խաղի կազմակերպիչը հիշեցնում է, որ նվերների հանձնման օրը մոտենում է։ Երբ նվերդ պատրաստ լինի, սեղմիր «🎁 Նվերը պատրաստ է» կոճակը։",
+  ].join("\n");
+}
+
+/** Prompt asking a Santa to write the short holiday wish for their gift card. */
+export function buildMakeCardPrompt(recipientFullName: string): string {
+  const name = escapeHtml(recipientFullName.trim() || "ընկեր");
+  return `✍️ Գրեք կարճ ամանորյա մաղթանք <b>${name}</b>-ի բացիկի համար (մինչև ${CARD_MESSAGE_MAX_LENGTH} նիշ)․`;
+}
+
+// ---------------------------------------------------------------------------
+// Admin analytics dashboard
+// ---------------------------------------------------------------------------
+
+export function buildAdminDashboardText(stats: AdminStats): string {
+  return [
+    "📊 <b>Գաղտնի Սանտա — Ադմին վահանակ</b>",
+    "",
+    `🏠 Ընդհանուր խաղեր՝ ${stats.totalRooms}`,
+    `   ⏳ Սպասում՝ ${stats.waitingRooms}`,
+    `   🎲 Զույգերը բաշխված՝ ${stats.matchedRooms}`,
+    `   🎭 Բացահայտված՝ ${stats.revealedRooms}`,
+    `👥 Ընդհանուր մասնակիցներ՝ ${stats.totalParticipants} (եզակի օգտատերեր՝ ${stats.uniqueTelegramUsers})`,
+    `🎁 Պատրաստ նվերներ՝ ${stats.readyGifts}`,
+    `💬 Նոր հարցեր/առաջարկներ՝ ${stats.openFeedback}`,
+  ].join("\n");
+}
+
+export function buildAdminDashboardKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [{ text: BUTTONS.ADMIN_REFRESH_STATS, callback_data: CALLBACK.ADMIN_STATS }],
+      [{ text: BUTTONS.ADMIN_OPEN_FEEDBACK, callback_data: CALLBACK.ADMIN_OPEN_FEEDBACK }],
+    ],
+  };
+}
+
+export function buildAdminOpenFeedbackText(feedbackList: readonly FeedbackMessage[]): string {
+  const lines = ["📩 <b>Չպատասխանված նամակներ</b>", ""];
+
+  if (feedbackList.length === 0) {
+    lines.push("✅ Նոր չպատասխանված նամակներ չկան։");
+    return lines.join("\n");
+  }
+
+  feedbackList.forEach((feedback, index) => {
+    const senderName = escapeHtml(truncate(feedback.sender_name.trim() || "Օգտատեր", 64));
+    const username = normalizeUsername(feedback.sender_username);
+    const message = escapeHtml(truncate(feedback.message.trim(), 420));
+    lines.push(
+      `${index + 1}. 👤 <b>${senderName}</b>${
+        username ? ` (@${escapeHtml(truncate(username, 32))})` : ""
+      }`,
+      `🆔 <code>${feedback.sender_telegram_id}</code>`,
+      `<blockquote>${message}</blockquote>`,
+      "",
+    );
+  });
+
+  if (lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return lines.join("\n");
+}
+
+export function buildAdminOpenFeedbackKeyboard(
+  feedbackList: readonly FeedbackMessage[],
+): InlineKeyboardMarkup {
+  if (feedbackList.length === 0) {
+    // Telegram rejects an empty inline_keyboard, so keep the dashboard controls.
+    return buildAdminDashboardKeyboard();
+  }
+  return {
+    inline_keyboard: feedbackList.map((feedback) => [
+      {
+        text: BUTTONS.ADMIN_REPLY,
+        callback_data: `${CALLBACK.REPLY_FEEDBACK_PREFIX}${feedback.id}`,
+      },
+    ]),
+  };
+}
+
 /** Keyboard under the room card. The draw button is only shown to the creator of a waiting room. */
 export function buildRoomCardKeyboard(
   room: Room,
@@ -1635,6 +1777,8 @@ export function buildRoomCardKeyboard(
     botUsername?: string;
     giftStatus?: GiftStatus;
     exclusionsCount?: number;
+    readyCount?: number;
+    totalCount?: number;
   } = {},
 ): InlineKeyboardMarkup {
   if (room.status === "revealed") {
@@ -1643,6 +1787,8 @@ export function buildRoomCardKeyboard(
   if (room.status === "matched") {
     return buildMatchedRoomKeyboard(room, viewerTelegramId, {
       ...(options.giftStatus ? { giftStatus: options.giftStatus } : {}),
+      readyCount: options.readyCount ?? 0,
+      totalCount: options.totalCount ?? options.participantCount ?? 0,
     });
   }
   return buildWaitingRoomKeyboard(

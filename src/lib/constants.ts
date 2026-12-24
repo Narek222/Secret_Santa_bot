@@ -30,6 +30,15 @@ export const FEEDBACK_MESSAGE_MAX_LENGTH = 1500;
 /** Maximum length of an admin reply sent to a user. */
 export const ADMIN_REPLY_MAX_LENGTH = 1500;
 
+/** Maximum length of a personalized holiday gift card wish message. */
+export const CARD_MESSAGE_MAX_LENGTH = 180;
+
+/** Maximum length of the recipient name encoded into a gift card URL. */
+export const CARD_RECIPIENT_MAX_LENGTH = 60;
+
+/** Maximum length of the room code encoded into a gift card URL. */
+export const CARD_CODE_MAX_LENGTH = 20;
+
 /** Minimum number of participants required to draw pairs. */
 export const MIN_PARTICIPANTS_TO_DRAW = 3;
 
@@ -74,6 +83,10 @@ export const CALLBACK = {
   DELETE_MSG: "delete_msg",
   START_FEEDBACK: "start_feedback",
   REPLY_FEEDBACK_PREFIX: "reply_feedback_",
+  NUDGE_UNREADY_PREFIX: "nudge_unready_",
+  MAKE_CARD_PREFIX: "make_card_",
+  ADMIN_STATS: "admin_stats",
+  ADMIN_OPEN_FEEDBACK: "admin_open_feedback",
 } as const;
 
 /** Deep-link payload prefix used in https://t.me/<bot>?start=room_<CODE>. */

@@ -9,6 +9,7 @@ import {
   type NewParticipantInput,
 } from "./store";
 import type {
+  AdminStats,
   FeedbackMessage,
   GiftStatus,
   Participant,
@@ -414,6 +415,80 @@ export class SupabaseBotStore implements BotStore {
     if (error) {
       fail("updateFeedbackReply", error);
     }
+  }
+
+  async listOpenFeedback(limit = 5): Promise<FeedbackMessage[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+    const { data, error } = await this.db
+      .from("feedback_messages")
+      .select("*")
+      .eq("status", "open")
+      .order("created_at", { ascending: false })
+      .limit(safeLimit);
+    if (error) {
+      fail("listOpenFeedback", error);
+    }
+    return (data as FeedbackMessage[] | null) ?? [];
+  }
+
+  // ---- admin analytics -----------------------------------------------------
+
+  async getAdminStats(): Promise<AdminStats> {
+    const [
+      totalRoomsResult,
+      waitingRoomsResult,
+      matchedRoomsResult,
+      revealedRoomsResult,
+      totalParticipantsResult,
+      readyGiftsResult,
+      openFeedbackResult,
+      uniqueUsersResult,
+    ] = await Promise.all([
+      this.db.from("rooms").select("id", { count: "exact", head: true }),
+      this.db.from("rooms").select("id", { count: "exact", head: true }).eq("status", "waiting"),
+      this.db.from("rooms").select("id", { count: "exact", head: true }).eq("status", "matched"),
+      this.db.from("rooms").select("id", { count: "exact", head: true }).eq("status", "revealed"),
+      this.db.from("participants").select("id", { count: "exact", head: true }),
+      this.db
+        .from("participants")
+        .select("id", { count: "exact", head: true })
+        .eq("gift_status", "ready"),
+      this.db.from("feedback_messages").select("id", { count: "exact", head: true }).eq("status", "open"),
+      this.db.from("participants").select("telegram_id"),
+    ]);
+
+    const results = [
+      ["getAdminStats(rooms)", totalRoomsResult],
+      ["getAdminStats(rooms waiting)", waitingRoomsResult],
+      ["getAdminStats(rooms matched)", matchedRoomsResult],
+      ["getAdminStats(rooms revealed)", revealedRoomsResult],
+      ["getAdminStats(participants)", totalParticipantsResult],
+      ["getAdminStats(ready gifts)", readyGiftsResult],
+      ["getAdminStats(open feedback)", openFeedbackResult],
+      ["getAdminStats(unique users)", uniqueUsersResult],
+    ] as const;
+    for (const [context, result] of results) {
+      if (result.error) {
+        fail(context, result.error);
+      }
+    }
+
+    const uniqueUsers = new Set(
+      ((uniqueUsersResult.data as Array<{ telegram_id: number }> | null) ?? []).map(
+        (row) => row.telegram_id,
+      ),
+    ).size;
+
+    return {
+      totalRooms: totalRoomsResult.count ?? 0,
+      waitingRooms: waitingRoomsResult.count ?? 0,
+      matchedRooms: matchedRoomsResult.count ?? 0,
+      revealedRooms: revealedRoomsResult.count ?? 0,
+      totalParticipants: totalParticipantsResult.count ?? 0,
+      uniqueTelegramUsers: uniqueUsers,
+      readyGifts: readyGiftsResult.count ?? 0,
+      openFeedback: openFeedbackResult.count ?? 0,
+    };
   }
 
   // ---- conversation state --------------------------------------------------

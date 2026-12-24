@@ -1,4 +1,5 @@
 import type {
+  AdminStats,
   FeedbackMessage,
   GiftStatus,
   Participant,
@@ -110,6 +111,12 @@ export interface BotStore {
   getFeedbackById(feedbackId: string): Promise<FeedbackMessage | null>;
   /** Stores the admin reply and marks the feedback as replied. */
   updateFeedbackReply(feedbackId: string, adminReply: string): Promise<void>;
+  /** Latest open feedback messages, newest first. */
+  listOpenFeedback(limit?: number): Promise<FeedbackMessage[]>;
+
+  // ---- admin analytics -----------------------------------------------------
+  /** Aggregated counts for the admin dashboard. */
+  getAdminStats(): Promise<AdminStats>;
 
   // ---- conversation state --------------------------------------------------
   getUserState(telegramId: number): Promise<UserState | null>;

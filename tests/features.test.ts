@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 
 import { SecretSantaBot } from "@/lib/bot";
-import { buildGiftReadyNotification } from "@/lib/messages";
+import {
+  ALERTS,
+  ADMIN_FORBIDDEN_TEXT,
+  CANCEL_CARD_TEXT,
+  buildAdminDashboardText,
+  buildGiftReadyNotification,
+  buildMainMenuKeyboard,
+  buildMakeCardPrompt,
+  buildUnreadyReminderText,
+} from "@/lib/messages";
 import type { Room } from "@/lib/types";
+import { CARD_MESSAGE_VALIDATION_ERROR } from "@/lib/validators";
 
 import { FakeMessenger } from "./helpers/fake-messenger";
 import { InMemoryBotStore } from "./helpers/memory-store";
 import {
+  callbackIdOf,
   callbackPress,
   keyboardActions,
   privateText,
@@ -306,5 +317,228 @@ describe("quick questions and reveal", () => {
         );
       }
     }
+  });
+});
+
+describe("admin analytics dashboard", () => {
+  const ADMIN: TestUser = { id: 9001, first_name: "Ադմին" };
+
+  it("restricts /admin to ADMIN_TELEGRAM_ID and shows live stats and open feedback", async () => {
+    const previousAdminId = process.env.ADMIN_TELEGRAM_ID;
+    process.env.ADMIN_TELEGRAM_ID = String(ADMIN.id);
+    try {
+      const { bot, store, messenger, room } = await setupMatchedRoom();
+      await store.updateGiftStatus(room.id, ANI.id, "ready");
+      const repliedFeedback = await store.createFeedback({
+        senderTelegramId: ANI.id,
+        senderName: "Անի Պետրոսյան",
+        senderUsername: "ani_p",
+        message: "Արդեն պատասխանված հարց",
+      });
+      const openFeedback = await store.createFeedback({
+        senderTelegramId: KAREN.id,
+        senderName: "Կարեն Հակոբյան",
+        senderUsername: "karen_h",
+        message: "Նոր չպատասխանված հարց",
+      });
+      await store.updateFeedbackReply(repliedFeedback.id, "Պատասխան");
+
+      messenger.clear();
+      await bot.handleUpdate(privateText(KAREN, "/admin"));
+      const forbidden = messenger.lastMessageTo(KAREN.id);
+      expect(forbidden?.text).toBe(ADMIN_FORBIDDEN_TEXT);
+      expect(forbidden?.keyboard).toBeUndefined();
+
+      messenger.clear();
+      await bot.handleUpdate(privateText(ADMIN, "/admin"));
+      const dashboard = messenger.lastMessageTo(ADMIN.id);
+      const stats = await store.getAdminStats();
+      expect(stats).toEqual({
+        totalRooms: 1,
+        waitingRooms: 0,
+        matchedRooms: 1,
+        revealedRooms: 0,
+        totalParticipants: 3,
+        uniqueTelegramUsers: 3,
+        readyGifts: 1,
+        openFeedback: 1,
+      });
+      expect(dashboard?.text).toBe(buildAdminDashboardText(stats));
+      expect(keyboardActions(dashboard?.keyboard)).toEqual([
+        "admin_stats",
+        "admin_open_feedback",
+      ]);
+
+      // The refresh button edits the dashboard in place.
+      await bot.handleUpdate(callbackPress(ADMIN, "admin_stats", { messageId: 500 }));
+      expect(messenger.lastAnswer()).toEqual({
+        callbackQueryId: expect.any(String),
+      });
+      expect(messenger.lastEdited()).toMatchObject({
+        chatId: ADMIN.id,
+        messageId: 500,
+        text: buildAdminDashboardText(stats),
+      });
+
+      // The open-feedback button lists only unanswered messages with reply buttons.
+      await bot.handleUpdate(callbackPress(ADMIN, "admin_open_feedback", { messageId: 500 }));
+      const openList = messenger.lastEdited();
+      expect(openList?.text).toContain("📩 <b>Չպատասխանված նամակներ</b>");
+      expect(openList?.text).toContain(openFeedback.message);
+      expect(openList?.text).not.toContain(repliedFeedback.message);
+      expect(keyboardActions(openList?.keyboard)).toEqual([
+        `reply_feedback_${openFeedback.id}`,
+      ]);
+
+      // Non-admin callback presses are rejected with an alert.
+      const deniedPress = callbackPress(KAREN, "admin_stats", { messageId: 500 });
+      await bot.handleUpdate(deniedPress);
+      expect(messenger.lastAnswer()).toEqual({
+        callbackQueryId: callbackIdOf(deniedPress),
+        text: ALERTS.ADMIN_FORBIDDEN,
+        showAlert: true,
+      });
+    } finally {
+      if (previousAdminId === undefined) {
+        delete process.env.ADMIN_TELEGRAM_ID;
+      } else {
+        process.env.ADMIN_TELEGRAM_ID = previousAdminId;
+      }
+    }
+  });
+});
+
+describe("smart nudge reminder", () => {
+  it("lets only the creator nudge participants whose gift is not ready", async () => {
+    const { bot, store, messenger, room } = await setupMatchedRoom();
+    await store.updateGiftStatus(room.id, ANI.id, "ready");
+    messenger.clear();
+
+    // The creator's refreshed matched card shows the remaining unready count.
+    await bot.handleUpdate(callbackPress(ANI, `view_room_${room.id}`, { messageId: 610 }));
+    const card = messenger.lastEdited();
+    const cardKeyboard = card?.keyboard;
+    const nudgeButton =
+      cardKeyboard && "inline_keyboard" in cardKeyboard
+        ? cardKeyboard.inline_keyboard
+            .flat()
+            .find((button) => button.callback_data === `nudge_unready_${room.id}`)
+        : undefined;
+    expect(nudgeButton?.text).toBe("🔔 Հիշեցնել չպատրաստվածներին (2)");
+
+    // Another participant cannot trigger the nudge.
+    messenger.clear();
+    const deniedPress = callbackPress(KAREN, `nudge_unready_${room.id}`);
+    await bot.handleUpdate(deniedPress);
+    expect(messenger.lastAnswer()).toEqual({
+      callbackQueryId: callbackIdOf(deniedPress),
+      text: ALERTS.ONLY_CREATOR_CAN_NUDGE,
+      showAlert: true,
+    });
+    expect(messenger.sent).toHaveLength(0);
+
+    // The creator nudges every unready participant (not the ready one).
+    messenger.clear();
+    const nudgePress = callbackPress(ANI, `nudge_unready_${room.id}`);
+    await bot.handleUpdate(nudgePress);
+    expect(messenger.lastAnswer()).toEqual({
+      callbackQueryId: callbackIdOf(nudgePress),
+      text: "✅ Հիշեցումն ուղարկվեց 2 մասնակցի։",
+      showAlert: true,
+    });
+    expect(messenger.messagesTo(ANI.id)).toHaveLength(0);
+    expect(messenger.messagesTo(KAREN.id).map((message) => message.text)).toEqual([
+      buildUnreadyReminderText(room),
+    ]);
+    expect(messenger.messagesTo(MARIAM.id).map((message) => message.text)).toEqual([
+      buildUnreadyReminderText(room),
+    ]);
+
+    // Once everybody is ready the nudge button disappears and the callback alerts.
+    await store.updateGiftStatus(room.id, KAREN.id, "ready");
+    await store.updateGiftStatus(room.id, MARIAM.id, "ready");
+    messenger.clear();
+    await bot.handleUpdate(callbackPress(ANI, `view_room_${room.id}`, { messageId: 610 }));
+    expect(keyboardActions(messenger.lastEdited()?.keyboard)).not.toContain(
+      `nudge_unready_${room.id}`,
+    );
+    await bot.handleUpdate(callbackPress(ANI, `nudge_unready_${room.id}`));
+    expect(messenger.lastAnswer()).toMatchObject({
+      text: ALERTS.NO_UNREADY_PARTICIPANTS,
+      showAlert: true,
+    });
+  });
+});
+
+describe("personalized holiday gift card", () => {
+  it("prompts for a wish, validates it and sends the card photo to the Santa", async () => {
+    const previousAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = "https://example.com";
+    try {
+      const { bot, store, messenger, room } = await setupMatchedRoom();
+      const santa = await store.getParticipant(room.id, KAREN.id);
+      const recipient = await store.getParticipant(
+        room.id,
+        santa?.target_telegram_id as number,
+      );
+      expect(recipient).not.toBeNull();
+
+      const makeCardPress = callbackPress(KAREN, `make_card_${room.id}`);
+      await bot.handleUpdate(makeCardPress);
+      expect(messenger.lastAnswer()).toEqual({
+        callbackQueryId: callbackIdOf(makeCardPress),
+      });
+      expect(await store.getUserState(KAREN.id)).toMatchObject({
+        state: "AWAITING_CARD_MESSAGE",
+        active_room_id: room.id,
+      });
+      const prompt = messenger.lastMessageTo(KAREN.id);
+      expect(prompt?.text).toBe(buildMakeCardPrompt(recipient?.full_name ?? ""));
+      expect(keyboardActions(prompt?.keyboard)).toEqual(["cancel_state"]);
+
+      // Too long a wish is rejected and the prompt state is preserved.
+      messenger.clear();
+      await bot.handleUpdate(privateText(KAREN, "ա".repeat(181)));
+      expect(await store.getUserState(KAREN.id)).toMatchObject({
+        state: "AWAITING_CARD_MESSAGE",
+      });
+      expect(messenger.lastMessageTo(KAREN.id)?.text).toBe(
+        CARD_MESSAGE_VALIDATION_ERROR,
+      );
+      expect(keyboardActions(messenger.lastMessageTo(KAREN.id)?.keyboard)).toEqual([
+        "cancel_state",
+      ]);
+      expect(messenger.photos).toHaveLength(0);
+
+      // A valid wish clears the state and sends the personalized card URL.
+      messenger.clear();
+      const wish = "  Շնորհավոր Ամանոր, թող ամեն ինչ լավ լինի  ";
+      await bot.handleUpdate(privateText(KAREN, wish));
+      expect(await store.getUserState(KAREN.id)).toBeNull();
+      expect(messenger.photos).toHaveLength(1);
+      expect(messenger.photos[0]).toEqual({
+        chatId: KAREN.id,
+        photo: `https://example.com/api/card?to=${encodeURIComponent(
+          recipient?.full_name ?? "",
+        )}&msg=${encodeURIComponent(wish.trim())}&code=${encodeURIComponent(room.code)}`,
+      });
+    } finally {
+      if (previousAppUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = previousAppUrl;
+      }
+    }
+  });
+
+  it("cancels card creation from the cancel button", async () => {
+    const { bot, store, messenger, room } = await setupMatchedRoom();
+    await bot.handleUpdate(callbackPress(KAREN, `make_card_${room.id}`));
+    await bot.handleUpdate(callbackPress(KAREN, "cancel_state"));
+
+    expect(await store.getUserState(KAREN.id)).toBeNull();
+    const cancelMessage = messenger.lastMessageTo(KAREN.id);
+    expect(cancelMessage?.text).toBe(CANCEL_CARD_TEXT);
+    expect(cancelMessage?.keyboard).toEqual(buildMainMenuKeyboard());
   });
 });

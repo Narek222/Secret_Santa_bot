@@ -94,6 +94,10 @@ export type CallbackAction =
   | { type: "delete_msg" }
   | { type: "start_feedback" }
   | { type: "reply_feedback"; feedbackId: string }
+  | { type: "nudge_unready"; roomId: string }
+  | { type: "make_card"; roomId: string }
+  | { type: "admin_stats" }
+  | { type: "admin_open_feedback" }
   | { type: "unknown" };
 
 type RoomCallbackType =
@@ -115,7 +119,9 @@ type RoomCallbackType =
   | "delete_room"
   | "leave_room"
   | "anon_to_recipient"
-  | "qr_invite";
+  | "qr_invite"
+  | "nudge_unready"
+  | "make_card";
 
 function roomCallbackAction<T extends RoomCallbackType>(
   type: T,
@@ -168,6 +174,12 @@ export function parseCallbackData(data: string): CallbackAction {
   if (data === CALLBACK.START_FEEDBACK) {
     return { type: "start_feedback" };
   }
+  if (data === CALLBACK.ADMIN_STATS) {
+    return { type: "admin_stats" };
+  }
+  if (data === CALLBACK.ADMIN_OPEN_FEEDBACK) {
+    return { type: "admin_open_feedback" };
+  }
   if (data.startsWith(CALLBACK.REPLY_FEEDBACK_PREFIX)) {
     const feedbackId = data.slice(CALLBACK.REPLY_FEEDBACK_PREFIX.length);
     return isUuid(feedbackId)
@@ -176,6 +188,15 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data.startsWith(CALLBACK.QR_INVITE_PREFIX)) {
     return roomCallbackAction("qr_invite", data.slice(CALLBACK.QR_INVITE_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.NUDGE_UNREADY_PREFIX)) {
+    return roomCallbackAction(
+      "nudge_unready",
+      data.slice(CALLBACK.NUDGE_UNREADY_PREFIX.length),
+    );
+  }
+  if (data.startsWith(CALLBACK.MAKE_CARD_PREFIX)) {
+    return roomCallbackAction("make_card", data.slice(CALLBACK.MAKE_CARD_PREFIX.length));
   }
   if (data.startsWith(CALLBACK.MY_GAME_PREFIX)) {
     return roomCallbackAction("my_game", data.slice(CALLBACK.MY_GAME_PREFIX.length));

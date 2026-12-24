@@ -5,6 +5,12 @@ import { WISHLIST_MAX_LENGTH } from "@/lib/constants";
 import { escapeHtml, normalizeWhitespace, normalizeUsername } from "@/lib/format";
 import {
   ALERTS,
+  ADMIN_FORBIDDEN_TEXT,
+  CANCEL_CARD_TEXT,
+  buildAdminDashboardKeyboard,
+  buildAdminDashboardText,
+  buildAdminOpenFeedbackKeyboard,
+  buildAdminOpenFeedbackText,
   buildAssignmentMessage,
   buildCancelStateKeyboard,
   buildConfirmDeleteRoomKeyboard,
@@ -14,16 +20,18 @@ import {
   buildHowToPlayText,
   buildKickedNotificationText,
   buildMainMenuKeyboard,
+  buildMakeCardPrompt,
   buildManageUsersPrompt,
   buildParticipantsList,
   buildRoomCard,
   buildRoomCardKeyboard,
   buildRoomDeletedNotificationText,
+  buildUnreadyReminderText,
   buildWelcomeText,
   BUTTONS,
 } from "@/lib/messages";
 import type { InlineKeyboardMarkup } from "@/lib/telegram";
-import type { Participant, Room } from "@/lib/types";
+import type { FeedbackMessage, Participant, Room } from "@/lib/types";
 
 const ROOM_ID = "3f1c2a4b-5d6e-4f70-8a9b-0c1d2e3f4a5b";
 
@@ -328,7 +336,9 @@ describe("buildRoomCard", () => {
       `edit_wishlist_${ROOM_ID}`,
       `edit_anti_wishlist_${ROOM_ID}`,
       `gift_ready_${ROOM_ID}`,
+      `make_card_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
+      `nudge_unready_${ROOM_ID}`,
       `confirm_reveal_${ROOM_ID}`,
       `confirm_delete_room_${ROOM_ID}`,
     ]);
@@ -345,6 +355,7 @@ describe("buildRoomCard", () => {
       `edit_wishlist_${ROOM_ID}`,
       `edit_anti_wishlist_${ROOM_ID}`,
       `gift_ready_${ROOM_ID}`,
+      `make_card_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
     ]);
   });
@@ -426,5 +437,117 @@ describe("buildParticipantsList", () => {
     expect(text).toContain("👥 Խաղի մասնակիցները (40)");
     expect(text).toContain("… և ևս");
     expect(text).not.toContain("<0>");
+  });
+});
+
+describe("admin analytics dashboard", () => {
+  it("renders all Armenian stats with refresh and open-feedback buttons", () => {
+    const text = buildAdminDashboardText({
+      totalRooms: 7,
+      waitingRooms: 2,
+      matchedRooms: 3,
+      revealedRooms: 2,
+      totalParticipants: 15,
+      uniqueTelegramUsers: 12,
+      readyGifts: 4,
+      openFeedback: 3,
+    });
+
+    expect(text).toContain("📊 <b>Գաղտնի Սանտա — Ադմին վահանակ</b>");
+    expect(text).toContain("🏠 Ընդհանուր խաղեր՝ 7");
+    expect(text).toContain("⏳ Սպասում՝ 2");
+    expect(text).toContain("🎲 Զույգերը բաշխված՝ 3");
+    expect(text).toContain("🎭 Բացահայտված՝ 2");
+    expect(text).toContain("👥 Ընդհանուր մասնակիցներ՝ 15 (եզակի օգտատերեր՝ 12)");
+    expect(text).toContain("🎁 Պատրաստ նվերներ՝ 4");
+    expect(text).toContain("💬 Նոր հարցեր/առաջարկներ՝ 3");
+
+    expect(buildAdminDashboardKeyboard()).toEqual({
+      inline_keyboard: [
+        [{ text: "🔄 Թարմացնել վիճակագրությունը", callback_data: "admin_stats" }],
+        [{ text: "📩 Չպատասխանված նամակներ", callback_data: "admin_open_feedback" }],
+      ],
+    });
+  });
+
+  it("lists open feedback with reply buttons and handles the empty state", () => {
+    const feedback: FeedbackMessage[] = [
+      {
+        id: "feedback-1",
+        sender_telegram_id: 1001,
+        sender_name: "Անի <Պետրոսյան>",
+        sender_username: "ani_p",
+        message: "Ունեմ հարց <b>բոտի</b> մասին",
+        admin_reply: null,
+        status: "open",
+        created_at: "2026-12-20T10:00:00.000Z",
+      },
+    ];
+
+    const text = buildAdminOpenFeedbackText(feedback);
+    expect(text).toContain("📩 <b>Չպատասխանված նամակներ</b>");
+    expect(text).toContain("Անի &lt;Պետրոսյան&gt;</b> (@ani_p)");
+    expect(text).toContain("<blockquote>Ունեմ հարց &lt;b&gt;բոտի&lt;/b&gt; մասին</blockquote>");
+    expect(buildAdminOpenFeedbackKeyboard(feedback)).toEqual({
+      inline_keyboard: [
+        [{ text: "↩️ Պատասխանել", callback_data: "reply_feedback_feedback-1" }],
+      ],
+    });
+
+    expect(buildAdminOpenFeedbackText([])).toContain("✅ Նոր չպատասխանված նամակներ չկան։");
+    expect(buildAdminOpenFeedbackKeyboard([])).toEqual(buildAdminDashboardKeyboard());
+  });
+});
+
+describe("smart nudge and holiday gift card texts", () => {
+  it("builds the Armenian reminder and card prompt", () => {
+    expect(buildUnreadyReminderText(makeRoom())).toBe(
+      "⏳ <b>Հիշեցում Գաղտնի Սանտային (Խաղ #K7M2QX)</b>\n\nԽաղի կազմակերպիչը հիշեցնում է, որ նվերների հանձնման օրը մոտենում է։ Երբ նվերդ պատրաստ լինի, սեղմիր «🎁 Նվերը պատրաստ է» կոճակը։",
+    );
+    expect(buildMakeCardPrompt("Անի <Պետրոսյան>")).toBe(
+      "✍️ Գրեք կարճ ամանորյա մաղթանք <b>Անի &lt;Պետրոսյան&gt;</b>-ի բացիկի համար (մինչև 180 նիշ)․",
+    );
+    expect(ADMIN_FORBIDDEN_TEXT).toBe("⛔ Մուտքն արգելված է։");
+    expect(CANCEL_CARD_TEXT).toBe("❌ Բացիկի ստեղծումը չեղարկված է։");
+  });
+
+  it("shows the nudge button to the creator only while some gifts are not ready", () => {
+    const room = makeRoom({ status: "matched" });
+    const creator = makeParticipant({ telegram_id: 1 });
+    const member = makeParticipant({ telegram_id: 2 });
+
+    const needsNudge = buildRoomCard({
+      room,
+      participant: creator,
+      botUsername: "SecretSantaBot",
+      participantCount: 3,
+      readyCount: 1,
+      mode: "view",
+    });
+    const nudgeButton = needsNudge.keyboard.inline_keyboard
+      .flat()
+      .find((button) => button.callback_data === `nudge_unready_${ROOM_ID}`);
+    expect(nudgeButton?.text).toBe("🔔 Հիշեցնել չպատրաստվածներին (2)");
+
+    const allReady = buildRoomCard({
+      room,
+      participant: creator,
+      botUsername: "SecretSantaBot",
+      participantCount: 3,
+      readyCount: 3,
+      mode: "view",
+    });
+    expect(callbackData(allReady.keyboard)).not.toContain(`nudge_unready_${ROOM_ID}`);
+
+    const memberCard = buildRoomCard({
+      room,
+      participant: member,
+      botUsername: "SecretSantaBot",
+      participantCount: 3,
+      readyCount: 1,
+      mode: "view",
+    });
+    expect(callbackData(memberCard.keyboard)).not.toContain(`nudge_unready_${ROOM_ID}`);
+    expect(callbackData(memberCard.keyboard)).toContain(`make_card_${ROOM_ID}`);
   });
 });

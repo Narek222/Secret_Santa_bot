@@ -27,6 +27,8 @@ import {
   buildRoomCardKeyboard,
   buildRoomDeletedNotificationText,
   buildUnreadyReminderText,
+  buildAboutText,
+  buildWelcomeCaption,
   buildWelcomeText,
   BUTTONS,
 } from "@/lib/messages";
@@ -110,6 +112,34 @@ describe("Armenian UI texts", () => {
     const text = buildWelcomeText("Ա<նի");
     expect(text).toContain("Բարև, Ա&lt;նի։");
     expect(text).toContain("SecretSantaArmenia");
+  });
+
+  it("builds the structured welcome caption with a divider under the header", () => {
+    const caption = buildWelcomeCaption();
+    expect(caption).toContain("🎅 <b>Բարի գալուստ «Գաղտնի Սանտա»</b>\n━━━━━━━━━━━━━━\n");
+    expect(caption).toContain("👇 Ընտրիր գործողությունը ստորև․");
+  });
+
+  it("adds card dividers under room card, pair reveal and about headers", () => {
+    const card = buildRoomCard({
+      room: makeRoom(),
+      participant: makeParticipant(),
+      botUsername: "SecretSantaBot",
+      participantCount: 1,
+      mode: "view",
+    });
+    expect(card.text).toContain("<b>🎄 Ձեր խաղի քարտը</b>\n━━━━━━━━━━━━━━\n");
+
+    const assignment = buildAssignmentMessage({
+      recipient: makeParticipant(),
+      budget: "5,000 - 10,000 դրամ",
+    });
+    expect(assignment).toContain("<b>🎅 Զույգերը բաշխված են։</b>\n━━━━━━━━━━━━━━\n");
+
+    const about = buildAboutText();
+    expect(about).toContain(
+      "🎅 <b>SecretSantaArmenia — Գաղտնի Սանտա բոտ</b>\n━━━━━━━━━━━━━━\n",
+    );
   });
 
   it("asks for the budget with the expected Armenian wording", () => {

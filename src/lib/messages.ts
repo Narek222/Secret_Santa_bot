@@ -96,6 +96,9 @@ export const BUTTONS = {
 
 const SHARE_TEXT = "Միացիր մեր Գաղտնի Սանտա խաղին 🎅🎁";
 
+/** Subtle visual divider used under card headers so every screen looks cohesive. */
+export const MESSAGE_DIVIDER = "━━━━━━━━━━━━━━";
+
 // ---------------------------------------------------------------------------
 // Callback query alerts (shown as a popup / toast by Telegram)
 // ---------------------------------------------------------------------------
@@ -357,6 +360,32 @@ export function buildHowToPlayText(): string {
     "• /about — Բոտի և հեղինակի մասին",
   ].join("\n");
 }
+
+/** HTML caption shown under the dynamic welcome banner on /start. */
+export function buildWelcomeCaption(): string {
+  return [
+    "🎅 <b>Բարի գալուստ «Գաղտնի Սանտա»</b>",
+    MESSAGE_DIVIDER,
+    "Ստեղծիր խաղի սենյակ, հրավիրիր ընկերներիդ QR կոդով կամ հղումով, և բոտը գաղտնի կբաժանի զույգերին։",
+    "",
+    "👇 Ընտրիր գործողությունը ստորև․",
+  ].join("\n");
+}
+
+/** Inline quick-start buttons shown under the welcome banner. */
+export function buildWelcomeKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        { text: BUTTONS.CREATE_ROOM, callback_data: CALLBACK.CREATE_ROOM },
+        { text: BUTTONS.MY_GAMES, callback_data: CALLBACK.MY_GAMES },
+      ],
+    ],
+  };
+}
+
+/** Short follow-up that installs the persistent bottom menu after the banner. */
+export const WELCOME_MENU_HINT = "🎅 Օգտագործիր ներքևի մենյուն՝ ցանկացած պահի։";
 
 /** Welcome message for /start without a room payload. */
 export function buildWelcomeText(firstName: string): string {
@@ -791,7 +820,7 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
 
   const lines = [
     header,
-    "",
+    MESSAGE_DIVIDER,
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
     ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
@@ -944,7 +973,7 @@ export function buildAssignmentMessage(params: AssignmentMessageParams): string 
 
   const lines = [
     "<b>🎅 Զույգերը բաշխված են։</b>",
-    "",
+    MESSAGE_DIVIDER,
     "<b>🎁 Դուք նվեր եք ընտրում՝</b>",
     `<b>${name}-ին</b>`,
     ...(username ? [`📱 Թեգը՝ @${escapeHtml(username)}`] : []),
@@ -1090,7 +1119,7 @@ export function buildWaitingRoomDashboard(params: WaitingRoomDashboardParams): {
 
   const lines = [
     "🎄 <b>Խաղի կառավարում</b>",
-    "",
+    MESSAGE_DIVIDER,
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
     ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
@@ -1150,7 +1179,7 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
 
   const lines = [
     "<b>🎲 Այս խաղի զույգերը բաշխված են։</b>",
-    "",
+    MESSAGE_DIVIDER,
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     `💰 Բյուջե՝ ${escapeHtml(budget)}`,
     ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
@@ -1195,7 +1224,7 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
 export function buildMatchedRoomUnavailableText(room: Room): string {
   return [
     "🎲 <b>Այս խաղի զույգերը բաշխված են։</b>",
-    "",
+    MESSAGE_DIVIDER,
     `🎄 Խաղի կոդը՝ <code>${escapeHtml(room.code)}</code>`,
     "",
     "😔 Չհաջողվեց գտնել Ձեր զույգին։ Խնդրում ենք կապվել խաղի ստեղծողի հետ։",
@@ -1580,6 +1609,7 @@ export function buildRevealSummaryText(params: RevealSummaryParams): string {
 
   const header = [
     "🎭 <b>Գաղտնի Սանտաները բացահայտված են։</b>",
+    MESSAGE_DIVIDER,
     `🎄 Խաղ՝ <code>#${escapeHtml(room.code)}</code>`,
     ...(eventDate ? [`📅 Միջոցառման օրը՝ ${escapeHtml(eventDate)}`] : []),
     "",
@@ -1983,6 +2013,7 @@ export function buildThankYouNoteToSanta(params: { room: Room; note: string }): 
 export function buildAboutText(): string {
   return [
     "🎅 <b>SecretSantaArmenia — Գաղտնի Սանտա բոտ</b>",
+    MESSAGE_DIVIDER,
     "",
     "Տոնական Telegram բոտ, որը կազմակերպում է գաղտնի նվերների փոխանակում ընկերների, ընտանիքի և գործընկերների համար։",
     "",

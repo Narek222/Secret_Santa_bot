@@ -100,8 +100,10 @@ import {
   buildThankYouPromptKeyboard,
   buildUnreadyReminderText,
   buildWaitingRoomDashboard,
-  buildWelcomeText,
+  buildWelcomeCaption,
+  buildWelcomeKeyboard,
   buildWishlistPromptAfterBudget,
+  WELCOME_MENU_HINT,
   buildWriteAgainKeyboard,
   CANCEL_ADMIN_REPLY_TEXT,
   CANCEL_ANON_TEXT,
@@ -368,11 +370,37 @@ export class SecretSantaBot {
     }
 
     // Plain /start and unknown payloads both show the welcome screen.
-    await this.messenger.sendMessage(
-      chatId,
-      buildWelcomeText(user.first_name),
-      buildMainMenuKeyboard(),
-    );
+    await this.sendWelcomeScreen(chatId);
+  }
+
+  /**
+   * Sends the dynamic welcome banner with inline quick-start buttons, then
+   * installs the persistent bottom menu. Falls back to a text card when the
+   * photo cannot be delivered.
+   */
+  private async sendWelcomeScreen(chatId: number): Promise<void> {
+    const caption = buildWelcomeCaption();
+    const inlineKeyboard = buildWelcomeKeyboard();
+    const mainMenu = buildMainMenuKeyboard();
+
+    try {
+      await this.messenger.sendPhoto(
+        chatId,
+        `${this.resolveQrBaseUrl()}/api/welcome`,
+        caption,
+        inlineKeyboard,
+      );
+      await this.safelySendMessage(chatId, WELCOME_MENU_HINT, mainMenu);
+      return;
+    } catch (error) {
+      logger.warn("Failed to send the welcome banner photo, falling back to text", {
+        chatId,
+        reason: errorMessage(error),
+      });
+    }
+
+    await this.safelySendMessage(chatId, caption, inlineKeyboard);
+    await this.safelySendMessage(chatId, WELCOME_MENU_HINT, mainMenu);
   }
 
   private async handleJoinByCode(user: TelegramUser, chatId: number, rawCode: string): Promise<void> {

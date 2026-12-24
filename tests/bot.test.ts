@@ -113,25 +113,47 @@ function assignmentMessages(messenger: FakeMessenger) {
 }
 
 describe("/start and room creation", () => {
-  it("sends the Armenian welcome with the persistent main menu for a plain /start", async () => {
-    const { bot, messenger, store } = createBot();
+  it("sends the welcome banner with inline quick-start and persistent main menu for a plain /start", async () => {
+    const previousAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    process.env.NEXT_PUBLIC_APP_URL = "https://example.com";
+    try {
+      const { bot, messenger, store } = createBot();
 
-    await bot.handleUpdate(privateText(ANI, "/start"));
+      await bot.handleUpdate(privateText(ANI, "/start"));
 
-    expect(messenger.sent).toHaveLength(1);
-    const message = messenger.sent[0];
-    expect(message?.chatId).toBe(ANI.id);
-    expect(message?.text).toContain("Բարև, Անի։");
-    expect(message?.text).toContain("SecretSantaArmenia");
-    expect(message?.keyboard).toEqual({
-      keyboard: [
-        [{ text: "🎅 Ստեղծել նոր խաղ" }, { text: "🎮 Իմ խաղերը" }],
-        [{ text: "ℹ️ Ինչպես խաղալ" }, { text: "💬 Հարցեր և առաջարկներ" }],
-      ],
-      resize_keyboard: true,
-      is_persistent: true,
-    });
-    expect(store.allRooms()).toHaveLength(0);
+      const photo = messenger.photos[0];
+      expect(photo?.chatId).toBe(ANI.id);
+      expect(photo?.photo).toBe("https://example.com/api/welcome");
+      expect(photo?.caption).toContain("🎅 <b>Բարի գալուստ «Գաղտնի Սանտա»</b>");
+      expect(photo?.caption).toContain("Ստեղծիր խաղի սենյակ, հրավիրիր ընկերներիդ QR կոդով կամ հղումով");
+      expect(photo?.caption).toContain("👇 Ընտրիր գործողությունը ստորև․");
+      expect(photo?.keyboard).toEqual({
+        inline_keyboard: [
+          [
+            { text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" },
+            { text: "🎮 Իմ խաղերը", callback_data: "my_games" },
+          ],
+        ],
+      });
+
+      const message = messenger.sent[0];
+      expect(message?.chatId).toBe(ANI.id);
+      expect(message?.keyboard).toEqual({
+        keyboard: [
+          [{ text: "🎅 Ստեղծել նոր խաղ" }, { text: "🎮 Իմ խաղերը" }],
+          [{ text: "ℹ️ Ինչպես խաղալ" }, { text: "💬 Հարցեր և առաջարկներ" }],
+        ],
+        resize_keyboard: true,
+        is_persistent: true,
+      });
+      expect(store.allRooms()).toHaveLength(0);
+    } finally {
+      if (previousAppUrl === undefined) {
+        delete process.env.NEXT_PUBLIC_APP_URL;
+      } else {
+        process.env.NEXT_PUBLIC_APP_URL = previousAppUrl;
+      }
+    }
   });
 
   it("treats an unknown /start payload like a plain /start", async () => {
@@ -139,11 +161,45 @@ describe("/start and room creation", () => {
 
     await bot.handleUpdate(privateText(ANI, "/start some_promo"));
 
-    expect(messenger.sent[0]?.text).toContain("Բարև, Անի։");
+    expect(messenger.photos[0]?.photo).toMatch(/\/api\/welcome$/);
+    expect(messenger.photos[0]?.caption).toContain("Բարի գալուստ «Գաղտնի Սանտա»");
+    expect(messenger.photos[0]?.keyboard).toMatchObject({
+      inline_keyboard: [
+        [
+          { text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" },
+          { text: "🎮 Իմ խաղերը", callback_data: "my_games" },
+        ],
+      ],
+    });
     expect(messenger.sent[0]?.keyboard).toMatchObject({
       resize_keyboard: true,
       is_persistent: true,
     });
+  });
+
+  it("falls back to sendMessage when the welcome banner photo fails", async () => {
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { bot, messenger, store } = createBot();
+    vi.spyOn(messenger, "sendPhoto").mockRejectedValueOnce(new Error("photo rejected"));
+
+    await bot.handleUpdate(privateText(ANI, "/start"));
+
+    expect(messenger.photos).toHaveLength(0);
+    expect(messenger.sent[0]?.text).toContain("Բարի գալուստ «Գաղտնի Սանտա»");
+    expect(messenger.sent[0]?.keyboard).toMatchObject({
+      inline_keyboard: [
+        [
+          { text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" },
+          { text: "🎮 Իմ խաղերը", callback_data: "my_games" },
+        ],
+      ],
+    });
+    expect(messenger.sent[1]?.keyboard).toMatchObject({
+      resize_keyboard: true,
+      is_persistent: true,
+    });
+    expect(store.allRooms()).toHaveLength(0);
+    consoleWarn.mockRestore();
   });
 
   it("creates a room, adds the creator as participant and asks for the budget", async () => {

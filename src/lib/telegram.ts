@@ -218,12 +218,12 @@ export interface Messenger {
   ): Promise<void>;
   /** Deletes a message sent by the bot (photo or text). Throws when Telegram rejects the call. */
   deleteMessage(chatId: number, messageId: number): Promise<void>;
-  /** Sends a photo with an optional HTML caption and inline keyboard. Throws when Telegram rejects the call. */
+  /** Sends a photo with an optional HTML caption and optional keyboard. Throws when Telegram rejects the call. */
   sendPhoto(
     chatId: number,
     photo: string,
     caption?: string,
-    keyboard?: InlineKeyboardMarkup,
+    keyboard?: OutgoingKeyboard,
   ): Promise<void>;
   /** Answers a callback query. Never throws: a failed answer must not break the flow. */
   answerCallbackQuery(
@@ -259,7 +259,7 @@ export function createTelegramMessenger(api: TelegramApi): Messenger {
     chatId: number,
     photo: string,
     caption?: string,
-    keyboard?: InlineKeyboardMarkup,
+    keyboard?: OutgoingKeyboard,
   ): Promise<void> {
     await api.call("sendPhoto", {
       chat_id: chatId,

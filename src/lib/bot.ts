@@ -125,7 +125,6 @@ import {
   GENERIC_ERROR_TEXT,
   GROUP_JOIN_HINT_TEXT,
   GROUP_START_HINT_TEXT,
-  HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
   NON_TEXT_STATE_MESSAGE_TEXT,
   QR_INVITE_FAILED_TEXT,
@@ -314,7 +313,10 @@ export class SecretSantaBot {
           await this.handleAdminCommand(from, chatId);
           return;
         case "help":
-          await this.messenger.sendMessage(chatId, HELP_TEXT);
+          await this.messenger.sendMessage(chatId, buildHowToPlayText(), buildHowToPlayKeyboard());
+          return;
+        case "feedback":
+          await this.handleStartFeedback(from, chatId);
           return;
         case "cancel":
           await this.handleCancel(from, chatId);

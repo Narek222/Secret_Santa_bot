@@ -9,12 +9,13 @@ import {
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
   DRAW_FAILED_ROLLBACK_TEXT,
+  FEEDBACK_PROMPT_TEXT,
   GENERIC_ERROR_TEXT,
-  HELP_TEXT,
   NON_TEXT_MESSAGE_TEXT,
   UNKNOWN_COMMAND_TEXT,
   WISHLIST_ROOM_MISSING_TEXT,
   buildGameAlreadyStartedText,
+  buildHowToPlayText,
 } from "@/lib/messages";
 import {
   BUDGET_VALIDATION_ERROR,
@@ -803,12 +804,12 @@ describe("persistent menu, guide and cancel state", () => {
     await bot.handleUpdate(privateText(ANI, "ℹ️ Ինչպես խաղալ"));
     const guide = messenger.lastMessageTo(ANI.id);
     expect(guide?.text).toContain("Ինչպես խաղալ");
-    expect(guide?.text).toContain("Ստեղծեք խաղ");
-    expect(guide?.text).toContain("Կիսվեք հրավերի հղումով");
-    expect(guide?.text).toContain("Բաժանեք զույգերը");
-    expect(guide?.text).toContain("Անանուն շփում");
+    expect(guide?.text).toContain("Ստեղծիր խաղ");
+    expect(guide?.text).toContain("Հրավիրիր ընկերներիդ");
+    expect(guide?.text).toContain("Բաժանիր զույգերին");
+    expect(guide?.text).toContain("Անանուն շփում և Բացիկներ");
     expect(inlineRows(guide?.keyboard)).toEqual([
-      [{ text: "🎅 Սկսել հիմա", callback_data: "create_room" }],
+      [{ text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" }],
     ]);
 
     messenger.clear();
@@ -1070,9 +1071,15 @@ describe("group chats and unsupported input", () => {
     const { bot, messenger } = createBot();
 
     await bot.handleUpdate(privateText(ANI, "/help"));
-    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(HELP_TEXT);
-    expect(HELP_TEXT).toContain("🆘 Օգնություն");
-    expect(HELP_TEXT).toContain("/cancel");
+    const helpMessage = messenger.lastMessageTo(ANI.id);
+    expect(helpMessage?.text).toBe(buildHowToPlayText());
+    expect(helpMessage?.keyboard).toEqual({
+      inline_keyboard: [[{ text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" }]],
+    });
+
+    await bot.handleUpdate(privateText(ANI, "/feedback"));
+    expect(messenger.lastMessageTo(ANI.id)?.text).toBe(FEEDBACK_PROMPT_TEXT);
+    await bot.handleUpdate(privateText(ANI, "/cancel"));
 
     await bot.handleUpdate(privateText(ANI, "/doesnotexist"));
     expect(messenger.lastMessageTo(ANI.id)?.text).toBe(UNKNOWN_COMMAND_TEXT);

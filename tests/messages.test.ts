@@ -135,12 +135,16 @@ describe("Armenian UI texts", () => {
     });
 
     const guide = buildHowToPlayText();
-    expect(guide).toContain("1. Ստեղծեք խաղ");
-    expect(guide).toContain("2. Կիսվեք հրավերի հղումով");
-    expect(guide).toContain("3. Բաժանեք զույգերը");
-    expect(guide).toContain("4. Անանուն շփում");
+    expect(guide).toContain("📖 <b>Ինչպես խաղալ «Գաղտնի Սանտա»</b>");
+    expect(guide).toContain("1️⃣ <b>Ստեղծիր խաղ․</b>");
+    expect(guide).toContain("2️⃣ <b>Հրավիրիր ընկերներիդ․</b>");
+    expect(guide).toContain("3️⃣ <b>Նշիր ցանկություններ և սահմանափակումներ․</b>");
+    expect(guide).toContain("4️⃣ <b>Բաժանիր զույգերին․</b>");
+    expect(guide).toContain("5️⃣ <b>Անանուն շփում և Բացիկներ․</b>");
+    expect(guide).toContain("🤖 <b>Հասանելի հրամաններ․</b>");
+    expect(guide).toContain("• /feedback — Հարցեր և առաջարկներ ադմինին");
     expect(buildHowToPlayKeyboard()).toEqual({
-      inline_keyboard: [[{ text: "🎅 Սկսել հիմա", callback_data: "create_room" }]],
+      inline_keyboard: [[{ text: "🎅 Ստեղծել նոր խաղ", callback_data: "create_room" }]],
     });
 
     expect(buildCancelStateKeyboard()).toEqual({

@@ -13,9 +13,11 @@ const WEBHOOK_PATH = "/api/telegram/webhook";
 
 /** Command menu shown in Telegram clients (user-facing, Armenian). */
 const BOT_COMMANDS: BotCommand[] = [
-  { command: "start", description: "Գլխավոր մենյու" },
-  { command: "mygames", description: "Իմ խաղերը" },
-  { command: "about", description: "Բոտի և հեղինակի մասին" },
+  { command: "start", description: "🎅 Գլխավոր մենյու" },
+  { command: "mygames", description: "🎮 Իմ խաղերը" },
+  { command: "help", description: "ℹ️ Ինչպես խաղալ և հրամաններ" },
+  { command: "feedback", description: "💬 Հարցեր և առաջարկներ" },
+  { command: "about", description: "✨ Բոտի և հեղինակի մասին" },
 ];
 
 function firstHeaderValue(value: string | null): string | null {

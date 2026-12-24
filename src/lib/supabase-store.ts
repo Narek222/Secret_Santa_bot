@@ -282,6 +282,21 @@ export class SupabaseBotStore implements BotStore {
     }
   }
 
+  async updateGiftReceived(
+    roomId: string,
+    telegramId: number,
+    giftReceived: boolean,
+  ): Promise<void> {
+    const { error } = await this.db
+      .from("participants")
+      .update({ gift_received: giftReceived })
+      .eq("room_id", roomId)
+      .eq("telegram_id", telegramId);
+    if (error) {
+      fail("updateGiftReceived", error);
+    }
+  }
+
   async saveAssignments(roomId: string, assignments: readonly AssignmentUpdate[]): Promise<void> {
     for (let i = 0; i < assignments.length; i += ASSIGNMENT_WRITE_CHUNK_SIZE) {
       const chunk = assignments.slice(i, i + ASSIGNMENT_WRITE_CHUNK_SIZE);

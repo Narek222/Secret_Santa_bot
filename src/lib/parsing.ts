@@ -96,6 +96,9 @@ export type CallbackAction =
   | { type: "reply_feedback"; feedbackId: string }
   | { type: "nudge_unready"; roomId: string }
   | { type: "make_card"; roomId: string }
+  | { type: "gift_ideas"; roomId: string }
+  | { type: "confirm_received"; roomId: string }
+  | { type: "skip_thank_you" }
   | { type: "admin_stats" }
   | { type: "admin_open_feedback" }
   | { type: "unknown" };
@@ -121,7 +124,9 @@ type RoomCallbackType =
   | "anon_to_recipient"
   | "qr_invite"
   | "nudge_unready"
-  | "make_card";
+  | "make_card"
+  | "gift_ideas"
+  | "confirm_received";
 
 function roomCallbackAction<T extends RoomCallbackType>(
   type: T,
@@ -174,6 +179,9 @@ export function parseCallbackData(data: string): CallbackAction {
   if (data === CALLBACK.START_FEEDBACK) {
     return { type: "start_feedback" };
   }
+  if (data === CALLBACK.SKIP_THANK_YOU) {
+    return { type: "skip_thank_you" };
+  }
   if (data === CALLBACK.ADMIN_STATS) {
     return { type: "admin_stats" };
   }
@@ -197,6 +205,15 @@ export function parseCallbackData(data: string): CallbackAction {
   }
   if (data.startsWith(CALLBACK.MAKE_CARD_PREFIX)) {
     return roomCallbackAction("make_card", data.slice(CALLBACK.MAKE_CARD_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.GIFT_IDEAS_PREFIX)) {
+    return roomCallbackAction("gift_ideas", data.slice(CALLBACK.GIFT_IDEAS_PREFIX.length));
+  }
+  if (data.startsWith(CALLBACK.CONFIRM_RECEIVED_PREFIX)) {
+    return roomCallbackAction(
+      "confirm_received",
+      data.slice(CALLBACK.CONFIRM_RECEIVED_PREFIX.length),
+    );
   }
   if (data.startsWith(CALLBACK.MY_GAME_PREFIX)) {
     return roomCallbackAction("my_game", data.slice(CALLBACK.MY_GAME_PREFIX.length));

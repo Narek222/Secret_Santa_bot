@@ -159,6 +159,7 @@ describe("GET /api/telegram/setup", () => {
     expect(commandsBody.commands).toEqual([
       { command: "start", description: "Գլխավոր մենյու" },
       { command: "mygames", description: "Իմ խաղերը" },
+      { command: "about", description: "Բոտի և հեղինակի մասին" },
     ]);
   });
 

@@ -19,6 +19,7 @@ import {
   NoValidAssignmentsError,
 } from "./derangement";
 import { buildFullName, normalizeUsername } from "./format";
+import { generateGiftIdeas } from "./gift-advisor";
 import { logger } from "./logger";
 import {
   ALERTS,
@@ -34,6 +35,8 @@ import {
   buildAddExclusionStep1Prompt,
   buildAddExclusionStep2Keyboard,
   buildAddExclusionStep2Prompt,
+  buildAboutKeyboard,
+  buildAboutText,
   buildAdminDashboardKeyboard,
   buildAdminDashboardText,
   buildAdminOpenFeedbackKeyboard,
@@ -46,6 +49,7 @@ import {
   buildCancelStateKeyboard,
   buildConfirmDeleteRoomKeyboard,
   buildConfirmDeleteRoomText,
+  buildConfirmReceivedKeyboard,
   buildCreateRoomKeyboard,
   buildCreateRoomPrompt,
   buildDrawPartialMessage,
@@ -60,6 +64,8 @@ import {
   buildFeedbackAdminNotification,
   buildFeedbackWriteAgainKeyboard,
   buildGameAlreadyStartedText,
+  buildGiftIdeasKeyboard,
+  buildGiftIdeasText,
   buildGiftReadyNotification,
   buildHowToPlayKeyboard,
   buildHowToPlayText,
@@ -90,6 +96,8 @@ import {
   buildRoomDeletedNotificationText,
   buildRoomNotFoundText,
   buildSantaToRecipientMessage,
+  buildThankYouNoteToSanta,
+  buildThankYouPromptKeyboard,
   buildUnreadyReminderText,
   buildWaitingRoomDashboard,
   buildWelcomeText,
@@ -101,6 +109,7 @@ import {
   CANCEL_BUDGET_TEXT,
   CANCEL_CARD_TEXT,
   CANCEL_EVENT_DATE_TEXT,
+  CANCEL_THANK_YOU_TEXT,
   CANCEL_FEEDBACK_TEXT,
   CANCEL_NOTHING_TEXT,
   CANCEL_WISHLIST_TEXT,
@@ -123,6 +132,11 @@ import {
   QUICK_QUESTION_SENT_TEXT,
   ROOM_CONTEXT_LOST_TEXT,
   ROOM_DELETED_SUCCESS_TEXT,
+  THANK_YOU_CONTEXT_LOST_TEXT,
+  THANK_YOU_DELIVERY_FAILED_TEXT,
+  THANK_YOU_PROMPT_TEXT,
+  THANK_YOU_SENT_TEXT,
+  THANK_YOU_SKIPPED_TEXT,
   UNKNOWN_COMMAND_TEXT,
   WISHLIST_GAME_STARTED_TEXT,
   WISHLIST_NOT_PARTICIPANT_TEXT,
@@ -143,6 +157,7 @@ import {
   CARD_MESSAGE_VALIDATION_ERROR,
   EVENT_DATE_VALIDATION_ERROR,
   FEEDBACK_VALIDATION_ERROR,
+  THANK_YOU_NOTE_VALIDATION_ERROR,
   WISHLIST_VALIDATION_ERROR,
   validateAdminReply,
   validateAnonMessage,
@@ -150,6 +165,7 @@ import {
   validateCardMessage,
   validateEventDate,
   validateFeedbackMessage,
+  validateThankYouNote,
   validateWishlistText,
 } from "./validators";
 import type {
@@ -290,6 +306,9 @@ export class SecretSantaBot {
           return;
         case "mygames":
           await this.handleMyGames(from, chatId);
+          return;
+        case "about":
+          await this.messenger.sendMessage(chatId, buildAboutText(), buildAboutKeyboard());
           return;
         case "admin":
           await this.handleAdminCommand(from, chatId);
@@ -579,6 +598,9 @@ export class SecretSantaBot {
         return;
       case "AWAITING_CARD_MESSAGE":
         await this.handleCardMessageInput(user, chatId, state, text);
+        return;
+      case "AWAITING_THANK_YOU_NOTE":
+        await this.handleThankYouNoteInput(user, chatId, state, text);
         return;
       default:
         // Unknown/legacy state: clear it and fall back to the hint.
@@ -881,6 +903,7 @@ export class SecretSantaBot {
     mode: RoomCardMode,
     readyCount = 0,
     exclusionsCount = 0,
+    santaReady = false,
   ): { text: string; keyboard: InlineKeyboardMarkup } {
     return buildRoomCard({
       room,
@@ -889,6 +912,7 @@ export class SecretSantaBot {
       participantCount,
       readyCount,
       exclusionsCount,
+      santaReady,
       mode,
     });
   }
@@ -902,6 +926,11 @@ export class SecretSantaBot {
     const readyCount = participants.filter(
       (candidate) => candidate.gift_status === "ready",
     ).length;
+    const santaReady = participants.some(
+      (candidate) =>
+        candidate.target_telegram_id === participant.telegram_id &&
+        candidate.gift_status === "ready",
+    );
     const exclusionsCount =
       room.status === "waiting" && room.creator_id === participant.telegram_id
         ? (await this.store.listExclusions(room.id)).length
@@ -913,6 +942,7 @@ export class SecretSantaBot {
       mode,
       readyCount,
       exclusionsCount,
+      santaReady,
     );
   }
 
@@ -981,6 +1011,11 @@ export class SecretSantaBot {
 
     if (state.state === "AWAITING_CARD_MESSAGE") {
       await this.messenger.sendMessage(chatId, CANCEL_CARD_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    if (state.state === "AWAITING_THANK_YOU_NOTE") {
+      await this.messenger.sendMessage(chatId, CANCEL_THANK_YOU_TEXT, buildMainMenuKeyboard());
       return;
     }
 
@@ -1163,6 +1198,15 @@ export class SecretSantaBot {
         return;
       case "make_card":
         await this.handleMakeCard(cbq, from, chat.id, action.roomId);
+        return;
+      case "gift_ideas":
+        await this.handleGiftIdeas(cbq, from, chat.id, action.roomId);
+        return;
+      case "confirm_received":
+        await this.handleConfirmReceived(cbq, from, chat.id, message.message_id, action.roomId);
+        return;
+      case "skip_thank_you":
+        await this.handleSkipThankYou(cbq, from, chat.id, message.message_id);
         return;
       case "admin_stats":
         await this.handleAdminStats(cbq, from, chat.id, message.message_id);
@@ -1352,6 +1396,7 @@ export class SecretSantaBot {
         await this.messenger.sendMessage(
           participant.target_telegram_id,
           buildGiftReadyNotification(room),
+          buildConfirmReceivedKeyboard(room.id),
         );
       } catch (error) {
         logger.warn("Failed to deliver the gift-ready notification", {
@@ -1610,6 +1655,10 @@ export class SecretSantaBot {
     const readyCount = participants.filter(
       (candidate) => candidate.gift_status === "ready",
     ).length;
+    const santaReady = participants.some(
+      (candidate) =>
+        candidate.target_telegram_id === from.id && candidate.gift_status === "ready",
+    );
     const { text, keyboard } = buildMatchedRoomDashboard({
       room,
       recipient,
@@ -1617,6 +1666,7 @@ export class SecretSantaBot {
       viewer: participant,
       readyCount,
       totalCount: participants.length,
+      santaReady,
     });
     await this.messenger.editOrSendMessage(chatId, messageId, text, keyboard);
   }
@@ -2647,6 +2697,186 @@ export class SecretSantaBot {
       });
       await this.safelySendMessage(chatId, CARD_DELIVERY_FAILED_TEXT);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // Smart gift advisor, gift received confirmation and thank-you notes
+  // -------------------------------------------------------------------------
+
+  private async handleGiftIdeas(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.GIFT_IDEAS_ONLY_AFTER_DRAW);
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, from.id);
+    if (!santa) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+
+    const targetId = santa.target_telegram_id;
+    const recipient = targetId ? await this.store.getParticipant(room.id, targetId) : null;
+    if (!recipient) {
+      await this.alert(cbq, ALERTS.GIFT_IDEAS_TARGET_NOT_FOUND);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+
+    const ideas = await generateGiftIdeas({
+      wishlist: recipient.wishlist,
+      antiWishlist: recipient.anti_wishlist,
+      budget: room.budget,
+      recipientName: recipient.full_name,
+      variant: Math.floor(Math.random() * 997),
+    });
+
+    await this.safelySendMessage(
+      chatId,
+      buildGiftIdeasText({
+        recipientFullName: recipient.full_name,
+        budget: room.budget,
+        ideas,
+      }),
+      buildGiftIdeasKeyboard(room.id),
+    );
+  }
+
+  private async handleConfirmReceived(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+    roomId: string,
+  ): Promise<void> {
+    const room = await this.store.getRoomById(roomId);
+    if (!room) {
+      await this.alert(cbq, ALERTS.ROOM_NOT_FOUND);
+      return;
+    }
+    if (room.status !== "matched") {
+      await this.alert(cbq, ALERTS.CONFIRM_RECEIVED_UNAVAILABLE);
+      return;
+    }
+
+    const recipient = await this.store.getParticipant(room.id, from.id);
+    if (!recipient) {
+      await this.alert(cbq, ALERTS.NOT_PARTICIPANT);
+      return;
+    }
+    if (recipient.gift_received) {
+      await this.alert(cbq, ALERTS.CONFIRM_RECEIVED_ALREADY);
+      return;
+    }
+
+    const participants = await this.store.listParticipants(room.id);
+    const santa = participants.find((candidate) => candidate.target_telegram_id === from.id);
+    if (!santa) {
+      await this.alert(cbq, ALERTS.CONFIRM_RECEIVED_SANTA_NOT_FOUND);
+      return;
+    }
+    if (santa.gift_status !== "ready") {
+      await this.alert(cbq, ALERTS.CONFIRM_RECEIVED_NOT_READY);
+      return;
+    }
+
+    await this.messenger.answerCallbackQuery(cbq.id);
+    await this.store.updateGiftReceived(room.id, from.id, true);
+    const updatedRecipient: Participant = { ...recipient, gift_received: true };
+
+    try {
+      const card = await this.buildCardContentWithCounts(room, updatedRecipient, "view");
+      await this.messenger.editOrSendMessage(chatId, messageId, card.text, card.keyboard);
+    } catch (error) {
+      logger.warn("Failed to refresh the room card after gift confirmation", {
+        roomId: room.id,
+        telegramId: from.id,
+        reason: errorMessage(error),
+      });
+    }
+
+    await this.store.setUserState(
+      from.id,
+      "AWAITING_THANK_YOU_NOTE",
+      room.id,
+      santa.telegram_id,
+    );
+    await this.messenger.sendMessage(chatId, THANK_YOU_PROMPT_TEXT, buildThankYouPromptKeyboard());
+  }
+
+  private async handleSkipThankYou(
+    cbq: TelegramCallbackQuery,
+    from: TelegramUser,
+    chatId: number,
+    messageId: number,
+  ): Promise<void> {
+    await this.messenger.answerCallbackQuery(cbq.id);
+    const state = await this.store.getUserState(from.id);
+    if (state?.state === "AWAITING_THANK_YOU_NOTE") {
+      await this.store.setUserState(from.id, null, null);
+    }
+    await this.messenger.editOrSendMessage(chatId, messageId, THANK_YOU_SKIPPED_TEXT);
+  }
+
+  private async handleThankYouNoteInput(
+    user: TelegramUser,
+    chatId: number,
+    state: UserState,
+    text: string,
+  ): Promise<void> {
+    const validation = validateThankYouNote(text);
+    if (!validation.valid || !validation.normalized) {
+      await this.messenger.sendMessage(
+        chatId,
+        validation.error ?? THANK_YOU_NOTE_VALIDATION_ERROR,
+        buildThankYouPromptKeyboard(),
+      );
+      return;
+    }
+    const note = validation.normalized;
+
+    const room = state.active_room_id ? await this.store.getRoomById(state.active_room_id) : null;
+    const santaId = state.target_user_id;
+    if (!room || room.status !== "matched" || !santaId) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, THANK_YOU_CONTEXT_LOST_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    const santa = await this.store.getParticipant(room.id, santaId);
+    if (!santa || santa.target_telegram_id !== user.id) {
+      await this.store.setUserState(user.id, null, null);
+      await this.messenger.sendMessage(chatId, THANK_YOU_CONTEXT_LOST_TEXT, buildMainMenuKeyboard());
+      return;
+    }
+
+    try {
+      await this.messenger.sendMessage(santaId, buildThankYouNoteToSanta({ room, note }));
+    } catch (error) {
+      logger.warn("Failed to deliver the anonymous thank-you note to Santa", {
+        roomId: room.id,
+        senderTelegramId: user.id,
+        targetTelegramId: santaId,
+        reason: errorMessage(error),
+      });
+      await this.store.setUserState(user.id, null, null);
+      await this.safelySendMessage(chatId, THANK_YOU_DELIVERY_FAILED_TEXT);
+      return;
+    }
+
+    await this.store.setUserState(user.id, null, null);
+    await this.messenger.sendMessage(chatId, THANK_YOU_SENT_TEXT);
   }
 
   // -------------------------------------------------------------------------

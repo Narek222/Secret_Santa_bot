@@ -15,6 +15,7 @@ const WEBHOOK_PATH = "/api/telegram/webhook";
 const BOT_COMMANDS: BotCommand[] = [
   { command: "start", description: "Գլխավոր մենյու" },
   { command: "mygames", description: "Իմ խաղերը" },
+  { command: "about", description: "Բոտի և հեղինակի մասին" },
 ];
 
 function firstHeaderValue(value: string | null): string | null {

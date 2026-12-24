@@ -179,6 +179,7 @@ export class InMemoryBotStore implements BotStore {
       wishlist: null,
       anti_wishlist: null,
       gift_status: "preparing",
+      gift_received: false,
       target_telegram_id: null,
       joined_at: new Date().toISOString(),
     });
@@ -242,6 +243,18 @@ export class InMemoryBotStore implements BotStore {
     const participant = this.participants.get(key);
     if (participant) {
       this.participants.set(key, { ...participant, gift_status: giftStatus });
+    }
+  }
+
+  async updateGiftReceived(
+    roomId: string,
+    telegramId: number,
+    giftReceived: boolean,
+  ): Promise<void> {
+    const key = participantKey(roomId, telegramId);
+    const participant = this.participants.get(key);
+    if (participant) {
+      this.participants.set(key, { ...participant, gift_received: giftReceived });
     }
   }
 

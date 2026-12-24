@@ -58,6 +58,7 @@ function makeParticipant(overrides: Partial<Participant> = {}): Participant {
     wishlist: "Գիրք և տաք շարֆ",
     anti_wishlist: null,
     gift_status: "preparing",
+    gift_received: false,
     target_telegram_id: null,
     joined_at: "2026-12-01T10:00:00.000Z",
     ...overrides,
@@ -336,6 +337,7 @@ describe("buildRoomCard", () => {
       `edit_wishlist_${ROOM_ID}`,
       `edit_anti_wishlist_${ROOM_ID}`,
       `gift_ready_${ROOM_ID}`,
+      `gift_ideas_${ROOM_ID}`,
       `make_card_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
       `nudge_unready_${ROOM_ID}`,
@@ -355,6 +357,7 @@ describe("buildRoomCard", () => {
       `edit_wishlist_${ROOM_ID}`,
       `edit_anti_wishlist_${ROOM_ID}`,
       `gift_ready_${ROOM_ID}`,
+      `gift_ideas_${ROOM_ID}`,
       `make_card_${ROOM_ID}`,
       `view_room_${ROOM_ID}`,
     ]);

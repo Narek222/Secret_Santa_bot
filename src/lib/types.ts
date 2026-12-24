@@ -17,7 +17,8 @@ export type UserStateName =
   | "AWAITING_ANON_MSG_TO_SANTA"
   | "AWAITING_FEEDBACK"
   | "AWAITING_ADMIN_REPLY"
-  | "AWAITING_CARD_MESSAGE";
+  | "AWAITING_CARD_MESSAGE"
+  | "AWAITING_THANK_YOU_NOTE";
 
 export interface Room {
   id: string;
@@ -38,6 +39,7 @@ export interface Participant {
   wishlist: string | null;
   anti_wishlist: string | null;
   gift_status: GiftStatus;
+  gift_received: boolean;
   target_telegram_id: number | null;
   joined_at: string;
 }

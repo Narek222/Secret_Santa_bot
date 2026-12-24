@@ -50,6 +50,10 @@ export const BUTTONS = {
   EDIT_MY_WISHLIST: "✏️ Փոխել իմ ցանկությունը",
   EDIT_ANTI_WISHLIST: "🚫 Ինչ չնվիրել",
   SKIP_EVENT_DATE: "⏭ Բաց թողնել",
+  SKIP_THANK_YOU: "⏭ Բաց թողնել",
+  GIFT_IDEAS: "💡 Նվերի 3 գաղափար",
+  GIFT_IDEAS_AGAIN: "🔄 Այլ տարբերակներ",
+  CONFIRM_RECEIVED: "🎉 Ստացել եմ նվերս",
   GIFT_READY: "🎁 Նվերը պատրաստ է",
   GIFT_STATUS_CHANGE: "↩️ Փոխել կարգավիճակը",
   CONFIRM_REVEAL: "🎭 Բացահայտել Սանտաներին",
@@ -144,6 +148,16 @@ export const ALERTS = {
   CARD_ONLY_AFTER_DRAW:
     "💌 Բացիկ կարող եք ստեղծել միայն այն բանից հետո, երբ զույգերը բաշխված լինեն։",
   CARD_TARGET_NOT_FOUND: "😔 Չհաջողվեց գտնել Ձեր ստացողին բացիկի համար։",
+  GIFT_IDEAS_ONLY_AFTER_DRAW:
+    "💡 Նվերի գաղափարները հասանելի են միայն այն բանից հետո, երբ զույգերը բաշխված լինեն։",
+  GIFT_IDEAS_TARGET_NOT_FOUND: "😔 Չհաջողվեց գտնել Ձեր ստացողին։",
+  CONFIRM_RECEIVED_UNAVAILABLE:
+    "🎁 Նվերի ստացումը հաստատելի է միայն խաղի ակտիվ փուլում։",
+  CONFIRM_RECEIVED_NOT_READY:
+    "⏳ Նվերի ստացումը հնարավոր կլինի հաստատել այն բանից հետո, երբ Ձեր Գաղտնի Սանտան նշի, որ նվերը պատրաստ է։",
+  CONFIRM_RECEIVED_ALREADY: "✅ Դուք արդեն հաստատել եք նվերի ստացումը։",
+  CONFIRM_RECEIVED_SANTA_NOT_FOUND:
+    "😔 Չհաջողվեց գտնել Ձեր Գաղտնի Սանտային։",
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -214,6 +228,23 @@ export const CANCEL_ADMIN_REPLY_TEXT =
 export const ADMIN_FORBIDDEN_TEXT = "⛔ Մուտքն արգելված է։";
 
 export const CANCEL_CARD_TEXT = "❌ Բացիկի ստեղծումը չեղարկված է։";
+
+export const CANCEL_THANK_YOU_TEXT = "❌ Շնորհակալական խոսքի ուղարկումը չեղարկված է։";
+
+export const THANK_YOU_PROMPT_TEXT =
+  "🥳 Շնորհավորում ենք։ Գրեք կարճ անանուն շնորհակալական խոսք Ձեր Գաղտնի Սանտային (կամ սեղմեք «Բաց թողնել»)․";
+
+export const THANK_YOU_SENT_TEXT =
+  "✅ Ձեր անանուն շնորհակալական խոսքն ուղարկված է Գաղտնի Սանտային։ 💝";
+
+export const THANK_YOU_DELIVERY_FAILED_TEXT =
+  "😔 Ցավոք, չհաջողվեց հասցնել շնորհակալական խոսքը Գաղտնի Սանտային։ Հնարավոր է՝ նա արգելափակել է բոտին։";
+
+export const THANK_YOU_CONTEXT_LOST_TEXT =
+  "😔 Ինչ-որ բան շփոթվեց, և չհաջողվեց ուղարկել շնորհակալական խոսքը։ Փորձեք նորից՝ բացելով /mygames։";
+
+export const THANK_YOU_SKIPPED_TEXT =
+  "👍 Ոչինչ, շնորհակալական խոսքը բաց թողնվեց։ Ուրախացեք Ձեր նվերով։ 🎁";
 
 export const CARD_CONTEXT_LOST_TEXT =
   "😔 Ինչ-որ բան շփոթվեց, և չհաջողվեց ստեղծել բացիկը։ Փորձեք նորից՝ բացելով /mygames։";
@@ -297,6 +328,7 @@ export const HELP_TEXT = [
   "• <code>/start</code> — սկսել նոր խաղ կամ միանալ հրավերով",
   "• <code>/mygames</code> — տեսնել Ձեր խաղերը և դրանց կառավարումը",
   "• <code>/cancel</code> — չեղարկել ընթացիկ գործողությունը",
+  "• <code>/about</code> — բոտի և հեղինակի մասին",
   "• <code>/help</code> — ցուցադրել այս օգնությունը",
 ].join("\n");
 
@@ -537,6 +569,8 @@ export interface RoomCardParams {
   readyCount?: number;
   /** Number of exclusion pairs configured for a waiting room. */
   exclusionsCount?: number;
+  /** Whether the viewer's own Santa already marked the gift as ready. */
+  santaReady?: boolean;
   mode: RoomCardMode;
 }
 
@@ -651,6 +685,10 @@ export interface MatchedRoomKeyboardOptions {
   readyCount?: number;
   /** Total number of participants in the room. */
   totalCount?: number;
+  /** Whether the viewer's own Santa already marked the gift as ready. */
+  santaReady?: boolean;
+  /** Whether the viewer already confirmed receiving their gift. */
+  giftReceived?: boolean;
 }
 
 /** Keyboard for a matched room card, adapted for creators and participants. */
@@ -662,6 +700,8 @@ export function buildMatchedRoomKeyboard(
   const giftStatus = options.giftStatus ?? "preparing";
   const readyCount = options.readyCount ?? 0;
   const totalCount = options.totalCount ?? 0;
+  const santaReady = options.santaReady ?? false;
+  const giftReceived = options.giftReceived ?? false;
   const giftButton: InlineKeyboardButton =
     giftStatus === "ready"
       ? {
@@ -691,6 +731,22 @@ export function buildMatchedRoomKeyboard(
       },
     ],
     [giftButton],
+    ...(santaReady && !giftReceived
+      ? [
+          [
+            {
+              text: BUTTONS.CONFIRM_RECEIVED,
+              callback_data: `${CALLBACK.CONFIRM_RECEIVED_PREFIX}${room.id}`,
+            },
+          ],
+        ]
+      : []),
+    [
+      {
+        text: BUTTONS.GIFT_IDEAS,
+        callback_data: `${CALLBACK.GIFT_IDEAS_PREFIX}${room.id}`,
+      },
+    ],
     [
       {
         text: BUTTONS.MAKE_CARD,
@@ -788,6 +844,9 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
     if (room.creator_id === participant.telegram_id) {
       lines.push(`📊 Պատրաստ նվերներ՝ ${readyCount}/${participantCount}`);
     }
+    if (participant.gift_received) {
+      lines.push("🎉 Նվերի ստացումը հաստատված է։");
+    }
     lines.push("", "🤫 <b>Զույգերը գաղտնի են․ վայելեք նվերների փոխանակումը։</b>");
   } else if (isRevealed) {
     lines.push("", "🎭 <b>Սանտաները բացահայտված են։</b>");
@@ -807,6 +866,8 @@ export function buildRoomCard(params: RoomCardParams): { text: string; keyboard:
           giftStatus: participant.gift_status,
           readyCount,
           totalCount: participantCount,
+          santaReady: params.santaReady ?? false,
+          giftReceived: participant.gift_received,
         })
       : buildWaitingRoomKeyboard(
           room,
@@ -1092,6 +1153,8 @@ export interface MatchedRoomDashboardParams {
   readyCount?: number;
   /** Total number of participants in the room. */
   totalCount?: number;
+  /** Whether the viewer's own Santa already marked the gift as ready. */
+  santaReady?: boolean;
 }
 
 /** Dashboard shown when the user opens one of their matched rooms from /mygames. */
@@ -1138,6 +1201,9 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
   if (room.creator_id === viewerId && totalCount > 0) {
     lines.push(`📊 Պատրաստ նվերներ՝ ${readyCount}/${totalCount}`);
   }
+  if (params.viewer?.gift_received) {
+    lines.push("🎉 Նվերի ստացումը հաստատված է։");
+  }
 
   return {
     text: lines.join("\n"),
@@ -1145,6 +1211,8 @@ export function buildMatchedRoomDashboard(params: MatchedRoomDashboardParams): {
       giftStatus,
       readyCount,
       totalCount,
+      santaReady: params.santaReady ?? false,
+      giftReceived: params.viewer?.gift_received ?? false,
     }),
   };
 }
@@ -1571,7 +1639,7 @@ export function buildRevealSummaryText(params: RevealSummaryParams): string {
   if (omitted > 0) {
     lines.push("", `… և ևս ${omitted} զույգ։`);
   }
-  lines.push("", "🎁 Շնորհավոր տոներ և ուրախ նվերափոխանակում։");
+  lines.push("", "🎁 Ուրախ Նոր Տարի բոլորիդ։ Շնորհավոր Ամանոր և Սուրբ Ծնունդ։");
   return lines.join("\n");
 }
 
@@ -1779,6 +1847,8 @@ export function buildRoomCardKeyboard(
     exclusionsCount?: number;
     readyCount?: number;
     totalCount?: number;
+    santaReady?: boolean;
+    giftReceived?: boolean;
   } = {},
 ): InlineKeyboardMarkup {
   if (room.status === "revealed") {
@@ -1789,6 +1859,8 @@ export function buildRoomCardKeyboard(
       ...(options.giftStatus ? { giftStatus: options.giftStatus } : {}),
       readyCount: options.readyCount ?? 0,
       totalCount: options.totalCount ?? options.participantCount ?? 0,
+      santaReady: options.santaReady ?? false,
+      giftReceived: options.giftReceived ?? false,
     });
   }
   return buildWaitingRoomKeyboard(
@@ -1837,6 +1909,131 @@ export function buildOpenBotKeyboard(botUsername: string): InlineKeyboardMarkup 
   return {
     inline_keyboard: [
       [{ text: BUTTONS.OPEN_BOT, url: `https://t.me/${botUsername.replace(/^@+/, "")}` }],
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Smart gift advisor
+// ---------------------------------------------------------------------------
+
+export interface GiftIdeasTextParams {
+  recipientFullName?: string | null;
+  budget?: string | null;
+  ideas: readonly string[];
+}
+
+/** Clean HTML message with three Armenian gift ideas for the viewer's recipient. */
+export function buildGiftIdeasText(params: GiftIdeasTextParams): string {
+  const name = params.recipientFullName?.trim();
+  const budget = params.budget?.trim();
+  const lines = [
+    "💡 <b>Նվերի 3 գաղափար քո ստացողի համար</b>",
+    "",
+  ];
+
+  if (name) {
+    lines.push(`🎁 Ստացող՝ <b>${escapeHtml(name)}</b>`);
+  }
+  if (budget) {
+    lines.push(`💰 Բյուջե՝ ${escapeHtml(budget)}`);
+  }
+  if (name || budget) {
+    lines.push("");
+  }
+
+  params.ideas.slice(0, 3).forEach((idea, index) => {
+    lines.push(`${index + 1}. ${escapeHtml(idea)}`);
+  });
+
+  lines.push("", "✨ Ընտրիր քո սրտով և ուրախացրու ստացողին։");
+  return lines.join("\n");
+}
+
+/** Inline keyboard under the gift ideas message. */
+export function buildGiftIdeasKeyboard(roomId: string): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: BUTTONS.GIFT_IDEAS_AGAIN,
+          callback_data: `${CALLBACK.GIFT_IDEAS_PREFIX}${roomId}`,
+        },
+      ],
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Gift received confirmation and anonymous thank-you note
+// ---------------------------------------------------------------------------
+
+/** Inline keyboard with the option to skip the thank-you note. */
+export function buildThankYouPromptKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [{ text: BUTTONS.SKIP_THANK_YOU, callback_data: CALLBACK.SKIP_THANK_YOU }],
+    ],
+  };
+}
+
+/** Inline keyboard attached to the gift-ready notification so the recipient can confirm receipt. */
+export function buildConfirmReceivedKeyboard(roomId: string): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: BUTTONS.CONFIRM_RECEIVED,
+          callback_data: `${CALLBACK.CONFIRM_RECEIVED_PREFIX}${roomId}`,
+        },
+      ],
+    ],
+  };
+}
+
+/** Anonymous thank-you note delivered to the recipient's Secret Santa. */
+export function buildThankYouNoteToSanta(params: { room: Room; note: string }): string {
+  const { room, note } = params;
+  return [
+    `💝 <b>Շնորհակալական նամակ քո ստացողից (Խաղ #${escapeHtml(room.code)})․</b>`,
+    "",
+    `<blockquote>${escapeHtml(note)}</blockquote>`,
+  ].join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// /about showcase
+// ---------------------------------------------------------------------------
+
+/** Portfolio showcase shown by the /about command. */
+export function buildAboutText(): string {
+  return [
+    "🎅 <b>SecretSantaArmenia — Գաղտնի Սանտա բոտ</b>",
+    "",
+    "Տոնական Telegram բոտ, որը կազմակերպում է գաղտնի նվերների փոխանակում ընկերների, ընտանիքի և գործընկերների համար։",
+    "",
+    "🧠 <b>Constrained Derangement ալգորիթմ</b>",
+    "Բոտը կառուցում է բաշխում, որտեղ ոչ ոք նվեր չի ստանում ինքն իրենից, և պահպանվում են բոլոր սահմանափակումները՝ բացառված զույգերը, արգելքները և ալգորիթմի եզակիության ստուգումը։",
+    "",
+    "📲 <b>QR Հրավեր Cards</b>",
+    "Յուրաքանչյուր խաղ ունի գեղեցիկ QR հրավեր, որը կարելի է ցույց տալ կամ ուղարկել ընկերներին՝ միանալու համար։",
+    "",
+    "💌 <b>Digital Greeting Cards</b>",
+    "Սանտաները կարող են ստեղծել անհատականացված թվային շնորհավորական բացիկ՝ ջերմ մաղթանքով իրենց ստացողի համար։",
+    "",
+    "💬 <b>Anonymous Q&A</b>",
+    "Սանտան և ստացողը կարող են անանուն հարցեր ուղարկել միմյանց, իսկ նվերը ստանալուց հետո ստացողը կարող է անանուն շնորհակալական խոսք թողնել Սանտային։",
+    "",
+    "🤝 <b>Համագործակցություն</b>",
+    "Ցանկանո՞ւմ եք նմանատիպ Telegram բոտ կամ ժամանակակից վեբ կայք Ձեր բիզնեսի կամ անձնական նախագծի համար։ Բիզնեսները և անհատները կարող են կապվել մեզ հետ՝ սեղմելով ներքևի «💬 Հարցեր և առաջարկներ» կոճակը։",
+  ].join("\n");
+}
+
+/** Inline keyboard under the /about showcase. */
+export function buildAboutKeyboard(): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [{ text: BUTTONS.FEEDBACK, callback_data: CALLBACK.START_FEEDBACK }],
     ],
   };
 }

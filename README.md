@@ -149,6 +149,8 @@ Copy `.env.example` to `.env.local` and fill in the values:
 | `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL. |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Supabase service role key. Server-side only. |
 | `WEBHOOK_SECRET_TOKEN` | recommended | Shared secret checked on webhook requests (`X-Telegram-Bot-Api-Secret-Token`) and required to call the setup endpoint. Telegram only allows `A-Z a-z 0-9 _ -` (1–256 characters). When empty, both checks are disabled. |
+| `OPENAI_API_KEY` | optional | Enables AI-generated Armenian gift ideas via OpenAI. Falls back to the built-in keyword engine when empty. |
+| `GEMINI_API_KEY` | optional | Enables AI-generated Armenian gift ideas via Google Gemini. Also falls back when empty or on API failure. |
 
 Environment variables are read lazily at request time, so `next build` works without secrets.
 

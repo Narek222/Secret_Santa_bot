@@ -89,6 +89,8 @@ export interface BotStore {
   updateWishlist(roomId: string, telegramId: number, wishlist: string): Promise<void>;
   updateAntiWishlist(roomId: string, telegramId: number, antiWishlist: string): Promise<void>;
   updateGiftStatus(roomId: string, telegramId: number, giftStatus: GiftStatus): Promise<void>;
+  /** Marks whether the recipient confirmed receiving their gift. */
+  updateGiftReceived(roomId: string, telegramId: number, giftReceived: boolean): Promise<void>;
   /** Persists giver -> target pairs for a room. */
   saveAssignments(roomId: string, assignments: readonly AssignmentUpdate[]): Promise<void>;
   /** Clears all targets of a room (used when rolling back a failed draw). */

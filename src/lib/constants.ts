@@ -33,6 +33,9 @@ export const ADMIN_REPLY_MAX_LENGTH = 1500;
 /** Maximum length of a personalized holiday gift card wish message. */
 export const CARD_MESSAGE_MAX_LENGTH = 180;
 
+/** Maximum length of the anonymous thank-you note sent to Santa. */
+export const THANK_YOU_NOTE_MAX_LENGTH = 500;
+
 /** Maximum length of the recipient name encoded into a gift card URL. */
 export const CARD_RECIPIENT_MAX_LENGTH = 60;
 
@@ -85,6 +88,9 @@ export const CALLBACK = {
   REPLY_FEEDBACK_PREFIX: "reply_feedback_",
   NUDGE_UNREADY_PREFIX: "nudge_unready_",
   MAKE_CARD_PREFIX: "make_card_",
+  GIFT_IDEAS_PREFIX: "gift_ideas_",
+  CONFIRM_RECEIVED_PREFIX: "confirm_received_",
+  SKIP_THANK_YOU: "skip_thank_you",
   ADMIN_STATS: "admin_stats",
   ADMIN_OPEN_FEEDBACK: "admin_open_feedback",
 } as const;
